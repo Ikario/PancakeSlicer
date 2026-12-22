@@ -772,6 +772,9 @@ func (c *client) follow(path string, transfer Transfer) error {
 		case TransferFailed, TransferCancelled:
 			return &cliError{exitFailed, cmp.Or(transfer.Error, transfer.Message, string(transfer.State))}
 		case TransferDone:
+			if transfer.Outcome == "unconfirmed" {
+				return &cliError{exitFailed, cmp.Or(transfer.Message, "the printer didn't confirm that the print started—check it before sending again")}
+			}
 			return nil
 		}
 		select {

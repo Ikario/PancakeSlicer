@@ -144,13 +144,14 @@ func suggestBoxTrays(used []gcodeFilament, trays []AMSTray) map[int]*AMSTray {
 
 func boxPlanOf(lib *resolve.Library, req *resolve.Request, used []gcodeFilament, trays []AMSTray) sendPlan {
 	assigned := map[int]string{}
-	slots := map[int]string{}
+	slots, uncoloured := map[int]string{}, map[int]bool{}
 	if req != nil && lib != nil {
 		if printer := lib.Printers[req.Printer]; printer != nil {
 			for i, id := range req.Slots {
 				slots[i] = id
 				at := printer.SlotIndex(id)
 				if at >= 0 {
+					uncoloured[i] = printer.Slots[at].Colour == ""
 					if ref, ok := resolve.ParseTray(printer.Slots[at].Tray); ok {
 						assigned[i] = ref.String()
 					}
@@ -166,7 +167,8 @@ func boxPlanOf(lib *resolve.Library, req *resolve.Request, used []gcodeFilament,
 		}
 		return nil
 	}
-	suggested := suggestBoxTrays(used, trays)
+	matchable := slices.DeleteFunc(slices.Clone(used), func(f gcodeFilament) bool { return uncoloured[f.Tool] })
+	suggested := suggestBoxTrays(matchable, trays)
 	plan := sendPlan{Slots: []sendSlot{}}
 	for _, f := range used {
 		row := sendSlot{Filament: f.Tool + 1, Slot: slots[f.Tool], Used: true, State: "unassigned", Expected: sendMaterial{f.Type, f.Color}}
@@ -176,7 +178,7 @@ func boxPlanOf(lib *resolve.Library, req *resolve.Request, used []gcodeFilament,
 				row.State = "mismatch"
 			}
 		}
-		if t := suggested[f.Tool]; row.State != "confirmed" && t != nil {
+		if t := suggested[f.Tool]; row.tray == nil && t != nil {
 			row.tray, row.State = t, "suggested"
 		}
 		if row.tray != nil {
@@ -302,7 +304,7 @@ func (s *Server) boxStartOf(ctx context.Context, j *Job, p *PrinterConfig, chose
 	mapped, failed := boxMapOf(plan, trays, chosen, override, p.Name)
 	if failed != nil {
 		if hint := plan.suggestion(); chosen == nil && hint != "" {
-			failed.Step += " Suggested slots: " + hint + "."
+			failed.Error += " Slots that match: " + hint + "."
 		}
 		return nil, &boxRefusal{failure: *failed, Plan: &plan}
 	}
@@ -313,7 +315,7 @@ func (s *Server) boxStartOf(ctx context.Context, j *Job, p *PrinterConfig, chose
 func (p sendPlan) suggestion() string {
 	var pairs []string
 	for _, row := range p.Slots {
-		if row.Tray == "" {
+		if row.Tray == "" || row.State == "mismatch" {
 			return ""
 		}
 		pairs = append(pairs, fmt.Sprintf("%d=%s", row.Filament, row.Tray))
