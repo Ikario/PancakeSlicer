@@ -14,14 +14,16 @@ export interface PrinterConnection {
 }
 export interface Temp { actual: number; target: number }
 export interface NozzleStatus { id: number; extruder: number; diameter: number; type?: string; flow?: string; rack?: boolean; abnormal?: boolean; legacy?: boolean }
-export interface Tray { kind?: string; extruder?: number; id: number; ams: number; slot: number; type: string; color: string; name?: string; filament_id?: string; remaining?: number; active?: boolean }
+export interface Tray { kind?: string; extruder?: number; id: number; ams: number; slot: number; type: string; color: string; name?: string; filament_id?: string; remaining?: number; active?: boolean; present?: boolean }
+export interface BoxOption { id: string; label: string; section?: string; hint?: string; value_label?: string; type: 'switch' | 'minutes'; optional?: boolean; min: number; max: number; step: number; default: number }
+export interface BoxStatus { mapping: boolean; ready: boolean; options?: BoxOption[]; soak_once?: number }
 export type LinkState = 'connecting' | 'online' | 'retrying' | 'stopped';
 export interface PrinterStatus {
   printer: string; link: LinkState; online: boolean;
   state: 'connecting' | 'idle' | 'printing' | 'paused' | 'finished' | 'failed' | 'busy' | 'error' | 'offline' | 'unknown';
   job?: { id: string; plate: number; sent_at: string; thumbnail?: string }; started_at?: string; speed_mode?: number; light?: boolean; messages?: { code: string; message?: string }[];
   detail?: string; file?: string; progress?: number; elapsed_s?: number; file_estimate_s?: number; slicer_estimate_s?: number; remaining_s?: number; layer?: number; layers?: number;
-  nozzle_temps?: (Temp & { id: number })[]; nozzle?: Temp; bed?: Temp; chamber?: Temp; nozzles?: NozzleStatus[]; fans?: Record<string, number>; trays?: Tray[]; at: string;
+  nozzle_temps?: (Temp & { id: number })[]; nozzle?: Temp; bed?: Temp; chamber?: Temp; nozzles?: NozzleStatus[]; fans?: Record<string, number>; trays?: Tray[]; box?: BoxStatus; at: string;
   controls?: { fans?: Record<string, { index: number; min: number; max: number; modern?: boolean }>; chamber?: { min: number; max: number } };
 }
 export interface PrinterConnections {
@@ -90,13 +92,20 @@ export const setTrayFilament = (printer: string, tray: { slot: string; type: str
 export const unloadFilament = (printer: string) => call<{ trays?: Tray[] }>(path(printer, '/unload'), json('POST'));
 
 export interface SendPlanSlot {
-  filament: number; slot: string; tray?: string; used: boolean; state?: 'unassigned' | 'assigned' | 'confirmed' | 'mismatch';
+  filament: number; slot: string; tray?: string; used: boolean; state?: 'unassigned' | 'assigned' | 'suggested' | 'confirmed' | 'mismatch';
   expected: { type?: string; color?: string }; reported?: { type?: string; color?: string };
 }
 export async function readSendPlan(job: string, printer: string): Promise<SendPlanSlot[]> {
   const r = await fetch(appUrl(`/api/jobs/${encodeURIComponent(job)}/send/plan?printer=${encodeURIComponent(printer)}`), { cache: 'no-store' });
   if (!r.ok) throw await responseError(r);
   return ((await r.json()) as { slots: SendPlanSlot[] }).slots;
+}
+
+export interface BoxPlan { slots: SendPlanSlot[]; box: BoxStatus | null; trays: Tray[] | null }
+export async function readBoxPlan(job: string, printer: string): Promise<BoxPlan> {
+  const r = await fetch(appUrl(`/api/jobs/${encodeURIComponent(job)}/send/plan?printer=${encodeURIComponent(printer)}`), { cache: 'no-store' });
+  if (!r.ok) throw await responseError(r);
+  return await r.json() as BoxPlan;
 }
 
 export const LEGACY_HOST_KEYS = ['host_type', 'print_host', 'printhost_apikey', 'printhost_port', 'printhost_user', 'printhost_password', 'printhost_authorization_type', 'flashforge_serial_number', 'print_host_webui'];

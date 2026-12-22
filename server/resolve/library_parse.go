@@ -419,7 +419,7 @@ func (c *Catalog) printerProblem(l *Library, p *Printer) *Problem {
 	if feed, ok := printerFeeds[p.Model]; len(p.Units) > 0 && !ok {
 		return problem("unknown_feed", "%s: this PancakeSlicer doesn't know the %s's AMS, so this printer can't slice. It was likely added in a newer PancakeSlicer: update PancakeSlicer, or remove its AMS units.", p.Name, p.Model)
 	} else if len(p.Units) > feed.MaxUnits {
-		return problem("too_many_units", "%s: the %s takes at most %d AMS units. Remove the extra units.", p.Name, p.Model, feed.MaxUnits)
+		return problem("too_many_units", "%s: the %s takes at most %d %s units. Remove the extra units.", p.Name, p.Model, feed.MaxUnits, feed.Unit)
 	} else {
 		for _, u := range p.Units {
 			if u.Nozzle < 0 || u.Nozzle >= max(1, len(feed.Nozzles)) {

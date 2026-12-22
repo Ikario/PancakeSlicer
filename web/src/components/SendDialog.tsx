@@ -25,6 +25,7 @@ import { setupOf } from '../printers/device-slots';
 import { connectionOf, connectionOutput, KIND_LABEL, presenceStatus, readSendPlan, readTrays, type SendPlanSlot, type Tray } from '../printers/connections';
 import { printerCapabilities } from '../printers/capabilities';
 import { noticeSend, openDevice, sendOutcome } from '../printers/sendOutcome';
+import { BoxSendSections, useBoxSend } from '../printers/BoxSend';
 import '../printers/printers.css';
 import { slotFilaments } from '../profiles/slots';
 
@@ -138,6 +139,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   const usedSlots = new Set(plan?.some((row) => row.used) ? used.map((row) => row.filament)
     : (sliced?.mapping?.materials ?? []).filter((m) => m.object || m.support).map((m) => m.slot));
   const listed = filaments.flatMap((f, i) => !usedSlots.size || usedSlots.has(i + 1) ? [{ f, i }] : []);
+  const box = useBoxSend(kind === 'moonraker' && fits, jobReady ? jobId : null, printer, `${trayKey}${status?.box?.ready}`);
   const sendState = usePrinterSend();
   const { transfer, error } = sendState.context;
   const busy = sendState.value === 'connecting' || sendState.value === 'sending';
@@ -164,7 +166,11 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     if (start && warnings.length && !await confirmDialog('Check printer setup', warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
     if (start && mismatched.length && !await confirmDialog('Print from these trays?', mismatched.map((row) =>
       `Filament ${row.filament} (${where(row)}): the printer reports ${row.reported!.type} there; this print expects ${row.expected.type || 'another material'}.`).join('\n'), ['Print anyway', 'Cancel'])) return;
-    const options = elegoo ? { bed_leveling: leveling, timelapse } : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
+    if (start && box.mismatched.length && !await confirmDialog('Print from these slots?', box.mismatched.map((n) => {
+      const row = box.rows.find((x) => String(x.filament) === n)!, tray = box.trays.find((t) => slotOf(t) === box.chosen[n])!;
+      return `Filament ${n} (${trayCode(tray, box.trays)}): the printer reports ${tray.type} there; this print expects ${row.expected.type || 'another material'}.`;
+    }).join('\n'), ['Print anyway', 'Cancel'])) return;
+    const options = kind === 'moonraker' ? box.body(start) : elegoo ? { bed_leveling: leveling, timelapse } : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
       ...(start && mismatched.length ? { override: mismatched.map((row) => row.slot) } : {}) };
     await printerSend.submit(printer, jobId, { start, filename: exportFilename(), ...options });
   };
@@ -187,7 +193,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     : !nozzleMap ? { error: true, text: "This slice doesn't say which nozzle each filament uses. Slice again." }
     : unmappedNozzle?.length ? { error: true, text: `Filament ${unmappedNozzle.join(', ')} ${unmappedNozzle.length > 1 ? "aren't" : "isn't"} assigned to a nozzle in this slice. Slice again.` } : null;
   const needsNozzleMap = !!nozzleNote;
-  const needsMap = needsNozzleMap || bambu && (!plan || unmapped.length > 0);
+  const needsMap = needsNozzleMap || !box.ready || bambu && (!plan || unmapped.length > 0);
   const file = <p className="send-file" title={exportFilename()}><span>{exportFilename()}</span><span>Plate {plateIndex}</span></p>;
 
   if (outcome && (busy || sendState.value === 'sent' || mine?.state === 'failed' || mine?.state === 'cancelled')) {
@@ -214,7 +220,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
       <ModalFooter>
         {busy && t?.state !== 'starting' ? <button type="button" className="btn" disabled={t?.state !== 'uploading'} onClick={() => printerSend.cancel()}>Cancel upload</button> : busy ? <button type="button" className="btn-primary" onClick={close}>Done</button> : failedSend ? <>
           {t?.reason === 'credentials' && <button type="button" className="btn" onClick={() => { printerSend.reset(); edit(); }}>Connection settings</button>}
-          <button type="button" className="btn-primary" disabled={!!blocked} onClick={() => void send(!!t?.start)}>Retry</button>
+          <button type="button" className="btn-primary" disabled={!!blocked || !!t?.start && !box.ready} onClick={() => void send(!!t?.start)}>Retry</button>
         </> : <>
           <button type="button" className="btn" onClick={() => { close(); openDevice(); }}>Open in Device</button>
           <button type="button" className="btn-primary" onClick={close}>Done</button>
@@ -238,6 +244,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
         <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
         <label className="modal-check"><Check checked={timelapse} disabled={busy} onCheckedChange={setTimelapse} />Timelapse</label>
       </div>}
+      {kind === 'moonraker' && fits && <BoxSendSections send={box} busy={busy} names={filaments.map((f) => f.name || f.type)} colours={filaments.map((f) => f.color)} />}
       {bambu && fits && (
         <section className="send-section" aria-label="Filaments"><div className="send-section-head"><h3>Filaments</h3></div>
           {plan ? <ul className="send-filaments">{listed.map(({ f, i }) => {

@@ -230,11 +230,15 @@ func mcpTools() []mcpTool {
 		}, "job_id", "output_path")},
 		{Name: "printer_status", Description: "Read live status, temperatures, AMS trays, and print progress for a saved printer.", InputSchema: obj(map[string]any{"printer": str("Saved printer ID or name.")}, "printer")},
 		{Name: "send_job", Description: "Send a finished slice job (job_id) or local .gcode / .gcode.3mf file (file_path) to a saved printer. Requires confirm=true.", InputSchema: obj(map[string]any{
-			"job_id":    str("Finished slice job ID (mutually exclusive with file_path)."),
-			"file_path": str("Local .gcode or .gcode.3mf file path to upload (mutually exclusive with job_id)."),
-			"printer":   str("Saved printer ID or name."),
-			"start":     boo("Start printing immediately after upload (default true for job_id, false for file_path)."),
-			"confirm":   boo("Must be true to send to the printer."),
+			"job_id":        str("Finished slice job ID (mutually exclusive with file_path)."),
+			"file_path":     str("Local .gcode or .gcode.3mf file path to upload (mutually exclusive with job_id)."),
+			"printer":       str("Saved printer ID or name."),
+			"start":         boo("Start printing immediately after upload (default true for job_id, false for file_path)."),
+			"slot_map":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Creality K2 Plus: printer slot for each used filament, such as {\"1\":\"ams0.0\",\"2\":\"ext\"}. Ask the user which slots to use."},
+			"print_options": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "integer"}, "description": "Options the printer offers for this print, such as {\"soak\":20}."},
+			"soak_once":     num("Heat soak minutes for this print, on printers without print options."),
+			"override":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Filament numbers the user agreed to print from a slot holding another material."},
+			"confirm":       boo("Must be true to send to the printer."),
 		}, "printer", "confirm")},
 		{Name: "printer_control", Description: "Pause, resume, or stop a print on a saved printer. Requires confirm=true.", InputSchema: obj(map[string]any{
 			"printer": str("Saved printer ID or name."),
@@ -741,6 +745,7 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 			Printer  string `json:"printer"`
 			Start    *bool  `json:"start"`
 			Confirm  bool   `json:"confirm"`
+			sendChoices
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || in.Printer == "" || (in.JobID == "") == (in.FilePath == "") {
 			return mcpErr("printer, confirm=true, and exactly one of job_id or file_path are required")
@@ -763,6 +768,7 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 				start = *in.Start
 			}
 			query := url.Values{"name": {filepath.Base(in.FilePath)}, "start": {strconv.FormatBool(start)}}
+			in.sendChoices.query(query)
 			var out json.RawMessage
 			if _, err := c.do("POST", "/api/v1/printer-connections/"+url.PathEscape(id)+"/files?"+query.Encode(), f, nil, &out); err != nil {
 				return mcpErr(err.Error())
@@ -773,8 +779,10 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		if in.Start != nil {
 			start = *in.Start
 		}
+		body := in.sendChoices.fields()
+		body["printer"], body["start"] = id, start
 		var out json.RawMessage
-		if _, err := c.do("POST", "/api/v1/slices/"+url.PathEscape(in.JobID)+"/send", map[string]any{"printer": id, "start": start}, nil, &out); err != nil {
+		if _, err := c.do("POST", "/api/v1/slices/"+url.PathEscape(in.JobID)+"/send", body, nil, &out); err != nil {
 			return mcpErr(err.Error())
 		}
 		return mcpText(out)

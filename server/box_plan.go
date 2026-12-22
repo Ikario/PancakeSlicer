@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -299,8 +301,95 @@ func (s *Server) boxStartOf(ctx context.Context, j *Job, p *PrinterConfig, chose
 	}
 	mapped, failed := boxMapOf(plan, trays, chosen, override, p.Name)
 	if failed != nil {
+		if hint := plan.suggestion(); chosen == nil && hint != "" {
+			failed.Step += " Suggested slots: " + hint + "."
+		}
 		return nil, &boxRefusal{failure: *failed, Plan: &plan}
 	}
 	out.Map = mapped
+	return out, nil
+}
+
+func (p sendPlan) suggestion() string {
+	var pairs []string
+	for _, row := range p.Slots {
+		if row.Tray == "" {
+			return ""
+		}
+		pairs = append(pairs, fmt.Sprintf("%d=%s", row.Filament, row.Tray))
+	}
+	return strings.Join(pairs, ",")
+}
+
+type sendChoices struct {
+	SlotMap  map[string]string `json:"slot_map,omitempty"`
+	Options  map[string]int    `json:"print_options,omitempty"`
+	Soak     *int              `json:"soak_once,omitempty"`
+	Override []string          `json:"override,omitempty"`
+}
+
+func (c sendChoices) fields() map[string]any {
+	raw, _ := json.Marshal(c)
+	out := map[string]any{}
+	json.Unmarshal(raw, &out)
+	return out
+}
+
+func (c sendChoices) query(q url.Values) {
+	for key, value := range c.fields() {
+		raw, _ := json.Marshal(value)
+		q.Set(key, string(raw))
+	}
+}
+
+func parseSendChoices(slots, options, soak, override string) (sendChoices, error) {
+	var out sendChoices
+	pairs := func(flag, text string, each func(key, value string) error) error {
+		for _, entry := range strings.Split(text, ",") {
+			key, value, ok := strings.Cut(strings.TrimSpace(entry), "=")
+			if !ok || key == "" || value == "" {
+				return usage("%s needs name=value pairs separated by commas", flag)
+			}
+			if err := each(key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if slots != "" {
+		out.SlotMap = map[string]string{}
+		if err := pairs("--slots", slots, func(k, v string) error {
+			if _, repeated := out.SlotMap[k]; repeated {
+				return usage("--slots names filament %s twice", k)
+			}
+			out.SlotMap[k] = v
+			return nil
+		}); err != nil {
+			return out, err
+		}
+	}
+	if options != "" {
+		out.Options = map[string]int{}
+		if err := pairs("--print-options", options, func(k, v string) error {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return usage("--print-options needs whole numbers")
+			}
+			out.Options[k] = n
+			return nil
+		}); err != nil {
+			return out, err
+		}
+	}
+	if soak != "" {
+		n, err := strconv.Atoi(soak)
+		if err != nil {
+			return out, usage("--soak-once needs whole minutes")
+		}
+		out.Soak = &n
+	}
+	if override != "" {
+		out.Override = strings.Split(override, ",")
+	}
 	return out, nil
 }

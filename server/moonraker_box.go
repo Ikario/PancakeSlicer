@@ -107,7 +107,7 @@ func readBox(o moonrakerBoxObjects) (*BoxStatus, []AMSTray, error) {
 			return nil, nil, errors.New("The printer reported its filament slots in a format PancakeSlicer doesn't know.")
 		}
 		seen[*s.Index] = true
-		t := AMSTray{ID: *s.Index, AMS: *s.Index / boxSlotsPerUnit, Slot: *s.Index % boxSlotsPerUnit, Active: s.Loaded, boxSlot: *s.Index}
+		t := AMSTray{Kind: "cfs", ID: *s.Index, AMS: *s.Index / boxSlotsPerUnit, Slot: *s.Index % boxSlotsPerUnit, Active: s.Loaded, boxSlot: *s.Index}
 		if s.External {
 			externals++
 			t.Kind, t.ID, t.AMS, t.Slot = "external", boxExternalTray, boxExternalTray, 0

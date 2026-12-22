@@ -33,7 +33,7 @@ const cliHelp = `pancakeslicer COMMAND [flags]   (PANCAKE_URL, PANCAKE_TOKEN; --
   compare SLICE_A SLICE_B               metric delta between two slices
   preview SLICE [-o OUT.png] [--mode sheet|layer] [--layer N|--z MM] [--color-by feature|speed|flow|extruder|z_delta] [--compare-to B]
   print FILE --printer SAVED [--slot S]...   slice and start on a saved printer
-  send SLICE --printer SAVED [--no-start]
+  send SLICE --printer SAVED [--no-start] [--slots 1=ams0.0,2=ext] [--print-options soak=20]
   send FILE.gcode|FILE.gcode.3mf --printer SAVED [--start]   upload a file you already have
   status [--printer SAVED]              service health or live printer status
   jobs                                  list slices
@@ -628,7 +628,7 @@ func cliSlice(verb string, args []string) error {
 		return &cliError{code, fmt.Sprintf("slice %s %s: %s", view.ID, view.State, view.Error)}
 	}
 	if verb == "print" {
-		return c.send(view.ID, connection, true)
+		return c.send(view.ID, connection, true, sendChoices{})
 	}
 	gcode, err := c.link(view.Links["gcode"])
 	if err != nil {
@@ -681,7 +681,7 @@ func (c *client) startLocal(data, tool, resources string) (func(), error) {
 	return func() { server.Close(); jobs.Shutdown(); os.RemoveAll(jobRoot) }, nil
 }
 
-func (c *client) send(id, printer string, start bool) error {
+func (c *client) send(id, printer string, start bool, choices sendChoices) error {
 	if printer == "" {
 		return usage("send needs a saved printer ID")
 	}
@@ -693,14 +693,16 @@ func (c *client) send(id, printer string, start bool) error {
 		printer = conn.Printer
 	}
 	path := "/api/v1/slices/" + url.PathEscape(id) + "/send"
+	body := choices.fields()
+	body["printer"], body["start"] = printer, start
 	var transfer Transfer
-	if _, err := c.do("POST", path, map[string]any{"printer": printer, "start": start}, nil, &transfer); err != nil {
+	if _, err := c.do("POST", path, body, nil, &transfer); err != nil {
 		return err
 	}
 	return c.follow(path, transfer)
 }
 
-func (c *client) sendFile(file, printer string, start bool) error {
+func (c *client) sendFile(file, printer string, start bool, choices sendChoices) error {
 	if printer == "" {
 		return usage("send needs a saved printer ID")
 	}
@@ -718,6 +720,7 @@ func (c *client) sendFile(file, printer string, start bool) error {
 	}
 	connection := conn.Printer
 	query := url.Values{"name": {filepath.Base(file)}, "start": {strconv.FormatBool(start)}}
+	choices.query(query)
 	var transfer Transfer
 	if _, err := c.do("POST", "/api/v1/printer-connections/"+url.PathEscape(connection)+"/files?"+query.Encode(), f, nil, &transfer); err != nil {
 		return err
@@ -856,6 +859,10 @@ func cliResource(verb string, args []string) error {
 	printer := flags.String("printer", "", "printer id")
 	noStart := flags.Bool("no-start", false, "upload a slice without starting the print")
 	startFile := flags.Bool("start", false, "start the print after uploading a G-code file")
+	slots := flags.String("slots", "", "printer slot for each filament, such as 1=ams0.0,2=ext")
+	options := flags.String("print-options", "", "options the printer offers, such as soak=20")
+	soak := flags.String("soak-once", "", "heat soak minutes for this print")
+	override := flags.String("override", "", "filaments to print from a slot of another material, such as 2")
 	name := flags.String("name", "", "file name for import-url")
 	pos, err := parseInterspersed(flags.FlagSet, args)
 	if err != nil {
@@ -874,10 +881,14 @@ func cliResource(verb string, args []string) error {
 		if len(pos) != 1 {
 			return usage("send needs a slice ID or a .gcode file")
 		}
-		if jobIDPattern.MatchString(pos[0]) {
-			return c.send(pos[0], *printer, !*noStart)
+		choices, err := parseSendChoices(*slots, *options, *soak, *override)
+		if err != nil {
+			return err
 		}
-		return c.sendFile(pos[0], *printer, *startFile)
+		if jobIDPattern.MatchString(pos[0]) {
+			return c.send(pos[0], *printer, !*noStart, choices)
+		}
+		return c.sendFile(pos[0], *printer, *startFile, choices)
 	case "import-url":
 		if len(pos) != 1 {
 			return usage("import-url needs one URL")
