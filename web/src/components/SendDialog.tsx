@@ -19,7 +19,7 @@ import { filamentColor } from '../plater/filamentColor';
 import { effectiveConfig, getState, toast, useStore } from '../state/store';
 import { profileInfo, selectionValues, variantOf } from '../profiles/view';
 import { lineRead, loadedLine, tuningFor } from '../catalog/read';
-import { ConnectionEditor } from '../printers/ConnectionEditor';
+import { ConnectionEditor, FirmwareGcode } from '../printers/ConnectionEditor';
 import { materialNote, slotOf } from '../printers/slots';
 import { setupOf } from '../printers/device-slots';
 import { connectionOf, connectionOutput, KIND_LABEL, presenceStatus, readSendPlan, readTrays, type SendPlanSlot, type Tray } from '../printers/connections';
@@ -244,6 +244,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
         <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
         <label className="modal-check"><Check checked={timelapse} disabled={busy} onCheckedChange={setTimelapse} />Timelapse</label>
       </div>}
+      {kind === 'moonraker' && <FirmwareGcode printer={printer} />}
       {kind === 'moonraker' && fits && <BoxSendSections send={box} busy={busy} names={filaments.map((f) => f.name || f.type)} colours={filaments.map((f) => f.color)} />}
       {bambu && fits && (
         <section className="send-section" aria-label="Filaments"><div className="send-section-head"><h3>Filaments</h3></div>

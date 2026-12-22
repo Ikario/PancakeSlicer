@@ -455,6 +455,7 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 	}
 	out.target = out.printer
 	swapConfig(out, printer, machine, len(keptNozzle))
+	startChamberConfig(out, printer, len(keptNozzle))
 	if err := mapSlotsToNozzles(out, printer, keptNozzle); err != nil {
 		return nil, &resolveError{"printer", 0, "unresolved", err.Error()}
 	}
@@ -625,6 +626,18 @@ func swapConfig(out *SliceConfig, printer *Printer, machine *Preset, filaments i
 		}
 
 	}
+}
+
+func startChamberConfig(out *SliceConfig, printer *Printer, filaments int) {
+	if printer.Model != "Creality K2 Plus" || !strings.Contains(FirstConfigText(out.Config["machine_start_gcode"]), " CHAMBER_TEMP=") {
+		return
+	}
+	off := make([]string, max(1, filaments))
+	for i := range off {
+		off[i] = "0"
+	}
+	out.put("activate_chamber_temp_control", must(json.Marshal(off)), "record")
+	out.engineOverrides["activate_chamber_temp_control"] = true
 }
 
 func newSliceConfig() *SliceConfig {
