@@ -5,11 +5,13 @@ import { SlotChip } from '../components/SlotChip';
 import { trayCode } from '../multinozzle/ams';
 import { colourName } from '../profiles/filament-colour';
 import { readBoxPlan, type BoxOption, type BoxPlan, type SendPlanSlot, type Tray } from './connections';
+import { coldChamberNote } from './k2-plus';
 import { slotOf } from './slots';
 
 const MAX_SOAK = 240;
 const family = (type: string) => /^[A-Z]*/.exec(type.trim().toUpperCase())![0];
-const fits = (tray: string, wanted: string) => !tray.trim() || !wanted.trim() || tray.replace(/[\s_-]/g, '').toUpperCase() === wanted.replace(/[\s_-]/g, '').toUpperCase() || !!family(tray) && family(tray) === family(wanted);
+const fibre = (type: string) => /[CG]F\d*$/.exec(type.replace(/[\s_-]/g, '').toUpperCase())?.[0] ?? '';
+const fits = (tray: string, wanted: string) => !tray.trim() || !wanted.trim() || tray.replace(/[\s_-]/g, '').toUpperCase() === wanted.replace(/[\s_-]/g, '').toUpperCase() || !!family(tray) && family(tray) === family(wanted) && fibre(tray) === fibre(wanted);
 const colourText = (colour: string | undefined) => /^#[0-9a-f]{6}/i.test(colour ?? '') ? colourName(colour!.slice(0, 7)) : '';
 
 export interface BoxSend {
@@ -17,7 +19,7 @@ export interface BoxSend {
   chosen: Record<string, string>; choose(filament: number, slot: string): void;
   values: Record<string, number>; set(id: string, value: number | null): void;
   soak?: number; setSoak(minutes: number): void;
-  ready: boolean; mismatched: string[]; body(start: boolean): Record<string, unknown>;
+  blocked: string; curved: boolean; coldChamber: number; ready: boolean; mismatched: string[]; body(start: boolean): Record<string, unknown>;
 }
 
 export function useBoxSend(active: boolean, job: string | null | undefined, printer: string, trayKey: string): BoxSend {
@@ -47,7 +49,8 @@ export function useBoxSend(active: boolean, job: string | null | undefined, prin
     box, rows, trays, error, loading: active && !!job && !plan && !error, chosen, values, soak, setSoak, mismatched,
     choose: (filament, slot) => setPicks((old) => ({ ...old, [filament]: slot })),
     set: (id, value) => setChanged((old) => ({ ...old, [id]: value })),
-    ready: !active || !!plan && (!mapped || rows.every((row) => !!chosen[row.filament])),
+    blocked: plan?.blocked ?? '', curved: !!plan?.curved, coldChamber: plan?.cold_chamber ?? 0,
+    ready: !active || !!plan && !plan.blocked && (!mapped || rows.every((row) => !!chosen[row.filament])),
     body: (start) => !active || !start || !box ? {} : {
       ...(mapped ? { slot_map: chosen } : {}), ...(box.options?.length ? { print_options: values } : {}), ...(soak !== undefined ? { soak_once: soak } : {}),
       ...(mismatched.length ? { override: mismatched } : {}),
@@ -81,6 +84,9 @@ export function BoxSendSections({ send, busy, names, colours }: { send: BoxSend;
   const sections = [...new Set((box?.options ?? []).map((o) => o.section ?? ''))];
   return <>
     {send.loading && <p className="send-meta" role="status">Checking your printer's slots…</p>}
+    {send.blocked && <p className="warning-text" role="alert">{send.blocked}</p>}
+    {send.coldChamber > 0 && <p className="send-note" role="status">{coldChamberNote(send.coldChamber)}</p>}
+    {send.curved && box && <p className="warning-text">This print has curved layers. Turn off automatic spool run-out swapping on the printer first, because its lift may not clear them.</p>}
     {send.error && <p className="warning-text" role="alert">{`Couldn't read your printer's slots: ${send.error}`}</p>}
     {sections.map((section) => <div key={section} className="send-options" role="group" aria-label={section || 'Print options'}>
       {box!.options!.filter((o) => (o.section ?? '') === section).map((o) => <Option key={o.id} option={o} value={send.values[o.id]} busy={busy} set={(value) => send.set(o.id, value)} />)}
@@ -94,7 +100,8 @@ export function BoxSendSections({ send, busy, names, colours }: { send: BoxSend;
           <span className="send-filament-name" title={names[i]}>{names[i] || row.expected.type || `Filament ${row.filament}`}</span><span className="send-arrow" aria-hidden>→</span>
           {tray?.color && <span className="ams-swatch" style={{ background: tray.color }} aria-hidden />}
           <Dropdown className="combo box-slot" value={picked} placeholder="Pick a slot…" disabled={busy} aria-label={`Slot for filament ${row.filament}`} aria-invalid={!picked || wrong} onValueChange={(slot) => send.choose(row.filament, slot)}
-            options={trays.map((t) => ({ value: slotOf(t), disabled: !t.present, label: `${trayCode(t, trays)}: ${[t.type || (t.kind === 'external' ? 'not set' : 'empty'), colourText(t.color)].filter(Boolean).join(', ')}` }))} /></li>;
+            options={trays.map((t) => ({ value: slotOf(t), disabled: !t.present, label: `${trayCode(t, trays)}: ${[t.type || (t.kind === 'external' ? 'not set' : t.present ? 'unknown material' : 'empty'), colourText(t.color)].filter(Boolean).join(', ')}` }))} />
+          {wrong && <span className="warning-text box-mismatch">{`Holds ${tray!.type}, but this print expects ${row.expected.type || 'another material'}.`}</span>}</li>;
       })}</ul>
       {rows.some((row) => !send.chosen[row.filament]) && <p className="warning-text">Pick a slot for every filament to print, or use Upload only.</p>}
     </section>}

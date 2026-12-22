@@ -6,6 +6,7 @@ import { ExtruderRows } from '../profiles/ExtruderRows';
 import { optionIndex, selectedOptionValues, type ExtruderSelection } from '../multinozzle/config';
 import { PresetBar } from '../profiles/PresetBar';
 import { methodModes, RETIRED_GROUPS, SurfaceSettings, TOP_METHOD_KEYS } from './SurfaceSettings';
+import { coldChamber, coldChamberNote } from '../printers/k2-plus';
 import { methodAvailability } from '../profiles/method-context';
 import { isMethodSettingSupported } from '../profiles/capabilities';
 import { NozzleField } from '../profiles/SetupRows';
@@ -121,7 +122,8 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
       extruders_count: nozzleCount(state, printerId), curr_bed_type: currentPlate(state), settings_scope: 'global',
       native_support_capable: type === 'machine' ? !!variantOf(state, printerId).variant?.source.native_support_capable : nativeSupportCapable(state)}, uiMode);
   }, [config, machineConfig, processConfig, printer, bedType, uiMode, editor?.name, editor?.printer, sideMachine, !!overrides, type, slot, records, catalogReads, extruderSelection]);
-  const availability = useMemo(() => methodAvailability(getState(), type === 'machine' && editor ? config : machineConfig), [machineConfig,config,type,!!editor,engine,records]);
+  const heads = useStore((s) => s.heads);
+  const availability = useMemo(() => methodAvailability(getState(), type === 'machine' && editor ? config : machineConfig), [machineConfig,config,type,!!editor,engine,records,heads]);
   const states = useMemo(() => desc ? optionState(desc, env) : {}, [desc, env]);
   const fieldVisible = (k: string, line: TabLine) => {
     const key = splitKey(k)[0], rank = lineMode(line, k);
@@ -297,6 +299,7 @@ export function SettingsTab({ type, slot = 0, compact, hidePreset, editor, overr
               return <div key={row} className={shared ? 'option-row' : undefined}>
                 {shared && <span className="opt-label"><LabelTip label={sharedLabel && displayLabel(splitKey(keys[0])[0], sharedLabel)} full={sharedLabel}><strong>{sharedLabel}</strong>{tooltip && <p>{tooltip}</p>}</LabelTip></span>}
                 {keys.map((k, i) => field(line, keys, k, i, labels, shared, tooltip))}
+                {type === 'filament' && !overrides && line.options.includes('chamber_minimal_temperature') && coldChamber(machineConfig, config) > 0 && <p className="hint-text">{coldChamberNote(coldChamber(machineConfig, config))}</p>}
               </div>;
             })}
           </section>;

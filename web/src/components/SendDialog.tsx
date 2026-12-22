@@ -25,6 +25,7 @@ import { setupOf } from '../printers/device-slots';
 import { connectionOf, connectionOutput, KIND_LABEL, presenceStatus, readSendPlan, readTrays, type SendPlanSlot, type Tray } from '../printers/connections';
 import { printerCapabilities } from '../printers/capabilities';
 import { noticeSend, openDevice, sendOutcome } from '../printers/sendOutcome';
+import { needsFirmwareGcode } from '../printers/k2-plus';
 import { BoxSendSections, useBoxSend } from '../printers/BoxSend';
 import '../printers/printers.css';
 import { slotFilaments } from '../profiles/slots';
@@ -139,6 +140,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   const usedSlots = new Set(plan?.some((row) => row.used) ? used.map((row) => row.filament)
     : (sliced?.mapping?.materials ?? []).filter((m) => m.object || m.support).map((m) => m.slot));
   const listed = filaments.flatMap((f, i) => !usedSlots.size || usedSlots.has(i + 1) ? [{ f, i }] : []);
+  const firmware = useStore((s) => kind === 'moonraker' && needsFirmwareGcode(s, printer));
   const box = useBoxSend(kind === 'moonraker' && fits, jobReady ? jobId : null, printer, `${trayKey}${status?.box?.ready}`);
   const sendState = usePrinterSend();
   const { transfer, error } = sendState.context;
@@ -193,7 +195,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     : !nozzleMap ? { error: true, text: "This slice doesn't say which nozzle each filament uses. Slice again." }
     : unmappedNozzle?.length ? { error: true, text: `Filament ${unmappedNozzle.join(', ')} ${unmappedNozzle.length > 1 ? "aren't" : "isn't"} assigned to a nozzle in this slice. Slice again.` } : null;
   const needsNozzleMap = !!nozzleNote;
-  const needsMap = needsNozzleMap || !box.ready || bambu && (!plan || unmapped.length > 0);
+  const needsMap = needsNozzleMap || firmware || !box.ready || bambu && (!plan || unmapped.length > 0);
   const file = <p className="send-file" title={exportFilename()}><span>{exportFilename()}</span><span>Plate {plateIndex}</span></p>;
 
   if (outcome && (busy || sendState.value === 'sent' || mine?.state === 'failed' || mine?.state === 'cancelled')) {
@@ -220,7 +222,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
       <ModalFooter>
         {busy && t?.state !== 'starting' ? <button type="button" className="btn" disabled={t?.state !== 'uploading'} onClick={() => printerSend.cancel()}>Cancel upload</button> : busy ? <button type="button" className="btn-primary" onClick={close}>Done</button> : failedSend ? <>
           {t?.reason === 'credentials' && <button type="button" className="btn" onClick={() => { printerSend.reset(); edit(); }}>Connection settings</button>}
-          <button type="button" className="btn-primary" disabled={!!blocked || !!t?.start && !box.ready} onClick={() => void send(!!t?.start)}>Retry</button>
+          <button type="button" className="btn-primary" disabled={!!blocked || !!t?.start && (firmware || !box.ready)} onClick={() => void send(!!t?.start)}>Retry</button>
         </> : <>
           <button type="button" className="btn" onClick={() => { close(); openDevice(); }}>Open in Device</button>
           <button type="button" className="btn-primary" onClick={close}>Done</button>

@@ -67,7 +67,7 @@ export function ConnectionEditor(props: EditorProps) {
 export function FirmwareGcode({ printer }: { printer: string }) {
   const needed = useStore((s) => needsFirmwareGcode(s, printer)), [state, setState] = useState<{ working?: boolean; error?: string; done?: boolean }>({});
   if (!needed) return state.done ? <p className="send-note" role="status">G-code updated. Slice again before you print.</p> : null;
-  return <div className="firmware-gcode"><p className="warning-text">This K2 Plus runs community firmware, but this printer's start and filament change G-code are meant for Creality's own.</p>
+  return <div className="firmware-gcode"><p className="warning-text">This K2 Plus runs community firmware, but this printer's start and filament change G-code don't match it. Update them and slice again before you print.</p>
     <button type="button" className="btn" disabled={state.working} onClick={() => { setState({ working: true }); applyFirmwareGcode(printer).then(() => setState({ done: true }), (e: unknown) => setState({ error: errorText(e) })); }}>Use this firmware's G-code</button>
     {state.error && <p role="alert" className="warning-text">{state.error}</p>}</div>;
 }

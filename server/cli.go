@@ -775,6 +775,9 @@ func (c *client) follow(path string, transfer Transfer) error {
 			if transfer.Outcome == "unconfirmed" {
 				return &cliError{exitFailed, cmp.Or(transfer.Message, "the printer didn't confirm that the print started—check it before sending again")}
 			}
+			if !c.json && transfer.Kind == "moonraker" && transfer.Message != "" {
+				fmt.Fprintln(os.Stderr, transfer.Message)
+			}
 			return nil
 		}
 		select {

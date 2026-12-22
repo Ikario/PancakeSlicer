@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -230,31 +230,54 @@ type gcodeFilament struct {
 	Type, Color string
 }
 
-var gcodeFooterField = regexp.MustCompile(`(?m)^;[ \t]*(filament used \[mm\]|filament_colour|filament_type)[ \t]*=[ \t]*([^\r\n]*)`)
+type gcodeFile struct {
+	Filaments []gcodeFilament
+	Tools     map[int]bool
+	Start     string
+	Curved    bool
+}
 
-func readGcodeFilaments(path string) ([]gcodeFilament, error) {
+var gcodeFooterField = regexp.MustCompile(`^;[ \t]*(filament used \[mm\]|filament_colour|filament_type|nonplanar_clearance_mode)[ \t]*=[ \t]*([^\r\n]*)`)
+var gcodeTool = regexp.MustCompile(`^T(\d{1,3})(?:[ \t;].*)?$`)
+var gcodeStartValue = regexp.MustCompile(`\b(MIN_CHAMBER_TEMP|CHAMBER_TEMP)=(-?[\d.]+)`)
+
+func readGcodeFile(path string) (*gcodeFile, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
+	out, fields := &gcodeFile{Tools: map[int]bool{}}, map[string]string{}
+	in := bufio.NewReaderSize(f, 1<<20)
+	for {
+		raw, err := in.ReadSlice('\n')
+		line := strings.TrimSpace(string(raw))
+		for long := err; errors.Is(long, bufio.ErrBufferFull); {
+			_, long = in.ReadSlice('\n')
+			err = long
+		}
+		switch {
+		case strings.HasPrefix(line, ";"):
+			if m := gcodeFooterField.FindStringSubmatch(line); m != nil {
+				fields[m[1]] = m[2]
+			}
+		case strings.HasPrefix(line, "T"):
+			if m := gcodeTool.FindStringSubmatch(line); m != nil {
+				tool, _ := strconv.Atoi(m[1])
+				out.Tools[tool] = true
+			}
+		case out.Start == "" && strings.HasPrefix(line, "START_PRINT"):
+			out.Start = line
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	const limit = 1 << 20
-	at := max(0, st.Size()-limit)
-	footer, err := io.ReadAll(io.NewSectionReader(f, at, limit))
-	if err != nil {
-		return nil, err
-	}
-	if at > 0 {
-		_, footer, _ = bytes.Cut(footer, []byte("\n"))
-	}
-	fields := map[string]string{}
-	for _, m := range gcodeFooterField.FindAllSubmatch(footer, -1) {
-		fields[string(m[1])] = string(m[2])
-	}
+	mode := strings.TrimSpace(fields["nonplanar_clearance_mode"])
+	out.Curved = mode != "" && mode != "off"
 	list := func(key string, i int) string {
 		values := strings.Split(fields[key], ";")
 		if i >= len(values) {
@@ -262,28 +285,53 @@ func readGcodeFilaments(path string) ([]gcodeFilament, error) {
 		}
 		return strings.Trim(strings.TrimSpace(values[i]), `"`)
 	}
-	var out []gcodeFilament
 	for i, text := range strings.Split(fields["filament used [mm]"], ",") {
 		length, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
 		if err != nil || length < 0 || math.IsNaN(length) || math.IsInf(length, 0) || i > 255 {
-			return nil, nil
+			out.Filaments = nil
+			return out, nil
 		}
 		if length > 0 {
-			out = append(out, gcodeFilament{Tool: i, Type: list("filament_type", i), Color: list("filament_colour", i)})
+			out.Filaments = append(out.Filaments, gcodeFilament{Tool: i, Type: list("filament_type", i), Color: list("filament_colour", i)})
 		}
 	}
 	return out, nil
 }
 
+func (g *gcodeFile) listsEveryTool() bool {
+	for tool := range g.Tools {
+		if !slices.ContainsFunc(g.Filaments, func(f gcodeFilament) bool { return f.Tool == tool }) {
+			return false
+		}
+	}
+	return len(g.Filaments) > 0
+}
+
+func (g *gcodeFile) firmwareStart() bool { return strings.Contains(g.Start, " CHAMBER_TEMP=") }
+
+const boxHeatedChamber = 40
+
+func (g *gcodeFile) coldChamber() int {
+	values := map[string]float64{}
+	for _, m := range gcodeStartValue.FindAllStringSubmatch(g.Start, -1) {
+		values[m[1]], _ = strconv.ParseFloat(m[2], 64)
+	}
+	if target := values["CHAMBER_TEMP"]; target > boxHeatedChamber && values["MIN_CHAMBER_TEMP"] <= 0 {
+		return int(math.Round(target))
+	}
+	return 0
+}
+
 type boxStart struct {
-	Unused  bool
-	Map     map[int]int
-	Options map[string]int
-	Soak    *int
+	Map         map[int]int
+	Trays       map[int]AMSTray
+	Options     map[string]int
+	Soak        *int
+	ColdChamber int
 }
 
 func (b *boxStart) empty() bool {
-	return b == nil || b.Map == nil && len(b.Options) == 0 && b.Soak == nil
+	return b == nil || b.Trays == nil && len(b.Options) == 0 && b.Soak == nil
 }
 
 func (b *boxStart) command(quoted string) string {
@@ -359,6 +407,26 @@ func (h *hostSession) script(ctx context.Context, base *url.URL, script string) 
 	return h.call(ctx, "POST", base.JoinPath("/printer/gcode/script").String(), body, nil)
 }
 
+func (b *boxStart) locate(box *BoxStatus, trays []AMSTray) error {
+	if box == nil || !box.Mapping || !box.Ready {
+		return errors.New("the printer stopped reporting its filament slots")
+	}
+	b.Map = map[int]int{}
+	for _, tool := range orderedKeys(b.Trays) {
+		was := b.Trays[tool]
+		at := slices.IndexFunc(trays, func(t AMSTray) bool { return slotID(t) == slotID(was) })
+		if at < 0 || !trays[at].Present {
+			return fmt.Errorf("%s was emptied during the upload", slotName(was))
+		}
+		now := trays[at]
+		if !strings.EqualFold(now.Type, was.Type) || now.Color != was.Color || now.Name != was.Name || now.Spool != was.Spool {
+			return fmt.Errorf("the filament in %s changed during the upload", slotName(was))
+		}
+		b.Map[tool] = now.boxSlot
+	}
+	return nil
+}
+
 var errStartUnknown = errors.New("start unknown")
 
 func startBox(ctx context.Context, h *hostSession, base *url.URL, u *upload, uploaded string) error {
@@ -366,7 +434,7 @@ func startBox(ctx context.Context, h *hostSession, base *url.URL, u *upload, upl
 	if err != nil {
 		return err
 	}
-	if u.box.Map != nil {
+	if u.box.Trays != nil {
 		if _, err := h.script(ctx, base, "BOX_PRINT_INFO FILENAME="+quoted); err != nil {
 			return fmt.Errorf("The file is on the printer but wasn't started: %w", err)
 		}
@@ -398,19 +466,26 @@ func startBox(ctx context.Context, h *hostSession, base *url.URL, u *upload, upl
 			}
 			used[*t.Tool] = true
 		}
-		same := len(used) == len(u.box.Map)
-		for tool := range u.box.Map {
+		same := len(used) == len(u.box.Trays)
+		for tool := range u.box.Trays {
 			same = same && used[tool]
 		}
 		if !same {
 			return &connError{"refused", "The file is on the printer but wasn't started: the filaments in the file don't match the slots you chose. Choose the slots again."}
+		}
+		box, trays, err := fetchBox(ctx, h, base)
+		if err == nil {
+			err = u.box.locate(box, trays)
+		}
+		if err != nil {
+			return &connError{"refused", "The file is on the printer but wasn't started: " + strings.TrimSuffix(err.Error(), ".") + ". Check the slots, then send again."}
 		}
 	}
 	code, err := h.script(ctx, base, u.box.command(quoted))
 	switch {
 	case err == nil:
 		return nil
-	case code == 0 || code >= 500:
+	case code == 0 || code >= 500 || u.box.Soak != nil:
 		return errStartUnknown
 	}
 	return &connError{"refused", "The file is on the printer but wasn't started. " + err.Error()}

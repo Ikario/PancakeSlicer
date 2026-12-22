@@ -43,10 +43,10 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if box != nil && box.Mapping && (u.box == nil || u.box.Map == nil && !u.box.Unused) {
+		if box != nil && box.Mapping && (u.box == nil || u.box.Trays == nil) {
 			return "", &connError{"refused", "This printer needs a slot for every filament before it can start. Open Send to printer and pick the slots."}
 		}
-		if u.box != nil && u.box.Map != nil && (box == nil || !box.Mapping) {
+		if u.box != nil && u.box.Trays != nil && (box == nil || !box.Mapping) {
 			return "", &connError{"refused", "The printer no longer accepts slot choices, so nothing was sent. Check its firmware, then send again."}
 		}
 		autostart = u.box.empty()
@@ -121,7 +121,11 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 		case err != nil:
 			return "", err
 		}
-		return "Uploaded " + u.filename + " to " + p.Name + " and started printing.", nil
+		message := "Uploaded " + u.filename + " to " + p.Name + " and started printing."
+		if u.box.ColdChamber > 0 {
+			message += fmt.Sprintf(" It won't wait for the chamber to reach %d °C. Set Minimal chamber temperature in the filament settings to make it wait.", u.box.ColdChamber)
+		}
+		return message, nil
 	}
 	if u.start && p.Kind == "moonraker" {
 		var reply struct {

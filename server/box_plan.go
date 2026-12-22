@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +64,8 @@ func colourDistance(a, b string) (float64, bool) {
 	return math.Sqrt(math.Pow((x[0]-y[0])/2, 2) + math.Pow(x[1]-y[1], 2) + math.Pow(x[2]-y[2], 2)), true
 }
 
+var fibreFill = regexp.MustCompile(`[CG]F\d*$`)
+
 func materialCost(a, b string) (float64, bool) {
 	a, b = strings.ToUpper(strings.TrimSpace(a)), strings.ToUpper(strings.TrimSpace(b))
 	if a == "" || b == "" {
@@ -85,7 +88,7 @@ func materialCost(a, b string) (float64, bool) {
 		}
 		return s
 	}
-	if f := family(a); f != "" && f == family(b) {
+	if f := family(a); f != "" && f == family(b) && fibreFill.FindString(exact(a)) == fibreFill.FindString(exact(b)) {
 		return boxFamilyPenalty, true
 	}
 	return 0, false
@@ -189,15 +192,15 @@ func boxPlanOf(lib *resolve.Library, req *resolve.Request, used []gcodeFilament,
 	return plan
 }
 
-func boxMapOf(plan sendPlan, trays []AMSTray, chosen map[string]string, override []string, printer string) (map[int]int, *failure) {
+func boxMapOf(plan sendPlan, trays []AMSTray, chosen map[string]string, override []string, printer string) (map[int]AMSTray, *failure) {
 	refuse := func(code string, args ...any) *failure { f := newFailure(code, args...); return &f }
-	out := map[int]int{}
+	out := map[int]AMSTray{}
 	if chosen == nil {
 		for _, row := range plan.Slots {
 			if row.State != "confirmed" {
 				return nil, refuse("box_slot_choice_needed", row.Filament, printer)
 			}
-			out[row.Filament-1] = row.tray.boxSlot
+			out[row.Filament-1] = *row.tray
 		}
 		return out, nil
 	}
@@ -221,7 +224,7 @@ func boxMapOf(plan sendPlan, trays []AMSTray, chosen map[string]string, override
 		if _, fits := materialCost(t.Type, row.Expected.Type); !fits && !containsString(override, number) {
 			return nil, refuse("slot_mismatch", row.Filament, slotName(t), t.Type, printer, row.Expected.Type)
 		}
-		out[row.Filament-1] = t.boxSlot
+		out[row.Filament-1] = t
 	}
 	return out, nil
 }
@@ -238,8 +241,8 @@ type boxRefusal struct {
 	Plan *sendPlan `json:"plan,omitempty"`
 }
 
-func (s *Server) boxPlan(j *Job, trays []AMSTray) (sendPlan, []gcodeFilament, error) {
-	used, err := readGcodeFilaments(j.OutputPath(j.Request.Output))
+func (s *Server) boxPlan(j *Job, trays []AMSTray) (sendPlan, *gcodeFile, error) {
+	file, err := readGcodeFile(j.OutputPath(j.Request.Output))
 	if err != nil {
 		return sendPlan{}, nil, err
 	}
@@ -247,7 +250,7 @@ func (s *Server) boxPlan(j *Job, trays []AMSTray) (sendPlan, []gcodeFilament, er
 	if err != nil {
 		return sendPlan{}, nil, err
 	}
-	return boxPlanOf(lib, j.Request.Library, used, trays), used, nil
+	return boxPlanOf(lib, j.Request.Library, file.Filaments, trays), file, nil
 }
 
 func (s *Server) getBoxPlan(w http.ResponseWriter, r *http.Request, j *Job, p *PrinterConfig) {
@@ -260,18 +263,42 @@ func (s *Server) getBoxPlan(w http.ResponseWriter, r *http.Request, j *Job, p *P
 		fail(w, 409, "box_status_failed", err.Error())
 		return
 	}
-	plan := sendPlan{Slots: []sendSlot{}}
+	plan, file := sendPlan{Slots: []sendSlot{}}, &gcodeFile{}
 	if box != nil && box.Mapping {
 		if !box.Ready {
 			fail(w, 409, "box_slots_unready", p.Name)
 			return
 		}
-		if plan, _, err = s.boxPlan(j, trays); err != nil {
+		if plan, file, err = s.boxPlan(j, trays); err != nil {
 			fail(w, 500, "couldnt_read_exported_print")
 			return
 		}
 	}
-	writeJSON(w, 200, map[string]any{"slots": plan.Slots, "box": box, "trays": trays})
+	out := map[string]any{"slots": plan.Slots, "box": box, "trays": trays, "curved": file.Curved, "cold_chamber": file.coldChamber()}
+	if refused := s.boxStartRefusal(p, box, file); refused != nil {
+		out["blocked"] = refused.Error + " " + refused.Step
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) isK2Plus(p *PrinterConfig) bool {
+	lib, err := s.libraryDocument()
+	return err == nil && lib != nil && lib.Printers[p.Printer] != nil && lib.Printers[p.Printer].Model == resolve.K2Plus
+}
+
+func (s *Server) boxStartRefusal(p *PrinterConfig, box *BoxStatus, file *gcodeFile) *failure {
+	refuse := func(code string) *failure { f := newFailure(code, p.Name); return &f }
+	switch {
+	case box == nil || !box.Mapping:
+		if s.isK2Plus(p) {
+			return refuse("box_missing")
+		}
+	case !file.listsEveryTool():
+		return refuse("box_filaments_unknown")
+	case !file.firmwareStart():
+		return refuse("box_start_gcode")
+	}
+	return nil
 }
 
 func (s *Server) boxStartOf(ctx context.Context, j *Job, p *PrinterConfig, chosen map[string]string, options map[string]int, soak *int, override []string) (*boxStart, *boxRefusal) {
@@ -285,21 +312,23 @@ func (s *Server) boxStartOf(ctx context.Context, j *Job, p *PrinterConfig, chose
 		return nil, refuse("print_options_invalid", err.Error())
 	}
 	if box == nil || !box.Mapping {
+		if failed := s.boxStartRefusal(p, box, nil); failed != nil {
+			return nil, &boxRefusal{failure: *failed}
+		}
 		if chosen != nil {
-			return nil, refuse("box_slot_choice_incomplete", p.Name)
+			return nil, refuse("box_missing", p.Name)
 		}
 		return out, nil
 	}
 	if !box.Ready {
 		return nil, refuse("box_slots_unready", p.Name)
 	}
-	plan, used, err := s.boxPlan(j, trays)
+	plan, file, err := s.boxPlan(j, trays)
 	if err != nil {
 		return nil, refuse("couldnt_read_exported_print")
 	}
-	if len(used) == 0 && chosen == nil {
-		out.Unused = true
-		return out, nil
+	if failed := s.boxStartRefusal(p, box, file); failed != nil {
+		return nil, &boxRefusal{failure: *failed, Plan: &plan}
 	}
 	mapped, failed := boxMapOf(plan, trays, chosen, override, p.Name)
 	if failed != nil {
@@ -308,7 +337,7 @@ func (s *Server) boxStartOf(ctx context.Context, j *Job, p *PrinterConfig, chose
 		}
 		return nil, &boxRefusal{failure: *failed, Plan: &plan}
 	}
-	out.Map = mapped
+	out.Trays, out.ColdChamber = mapped, file.coldChamber()
 	return out, nil
 }
 

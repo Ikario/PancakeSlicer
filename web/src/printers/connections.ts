@@ -101,7 +101,7 @@ export async function readSendPlan(job: string, printer: string): Promise<SendPl
   return ((await r.json()) as { slots: SendPlanSlot[] }).slots;
 }
 
-export interface BoxPlan { slots: SendPlanSlot[]; box: BoxStatus | null; trays: Tray[] | null }
+export interface BoxPlan { slots: SendPlanSlot[]; box: BoxStatus | null; trays: Tray[] | null; blocked?: string; curved?: boolean; cold_chamber?: number }
 export async function readBoxPlan(job: string, printer: string): Promise<BoxPlan> {
   const r = await fetch(appUrl(`/api/jobs/${encodeURIComponent(job)}/send/plan?printer=${encodeURIComponent(printer)}`), { cache: 'no-store' });
   if (!r.ok) throw await responseError(r);
