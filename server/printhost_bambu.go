@@ -711,6 +711,8 @@ type AMSTray struct {
 	Spool      string `json:"spool,omitempty"`
 	Remaining  *int   `json:"remaining,omitempty"`
 	Active     bool   `json:"active,omitempty"`
+	Present    bool   `json:"present,omitempty"`
+	boxSlot    int
 }
 
 type bambuExternalTray struct {

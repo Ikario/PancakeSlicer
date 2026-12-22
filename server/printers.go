@@ -562,6 +562,10 @@ func (s *Server) getSendPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := s.sends.printer(r.URL.Query().Get("printer"))
+	if p != nil && p.Kind == "moonraker" {
+		s.getBoxPlan(w, r, j, p)
+		return
+	}
 	if p == nil || p.Kind != "bambu-lan" {
 		fail(w, 404, "printer_isnt_connected_over")
 		return
@@ -602,14 +606,17 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Printer       string   `json:"printer"`
-		Start         *bool    `json:"start"`
-		Filename      string   `json:"filename"`
-		BedLeveling   *bool    `json:"bed_leveling"`
-		FlowCali      bool     `json:"flow_cali"`
-		Timelapse     bool     `json:"timelapse"`
-		VibrationCali *bool    `json:"vibration_cali"`
-		Override      []string `json:"override"`
+		Printer       string            `json:"printer"`
+		Start         *bool             `json:"start"`
+		Filename      string            `json:"filename"`
+		BedLeveling   *bool             `json:"bed_leveling"`
+		FlowCali      bool              `json:"flow_cali"`
+		Timelapse     bool              `json:"timelapse"`
+		VibrationCali *bool             `json:"vibration_cali"`
+		Override      []string          `json:"override"`
+		SlotMap       map[string]string `json:"slot_map"`
+		PrintOptions  map[string]int    `json:"print_options"`
+		SoakOnce      *int              `json:"soak_once"`
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
 	if err != nil {
@@ -693,6 +700,14 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		}
 		amsMapping, amsMapping2 = v0, v1
 	}
+	var box *boxStart
+	if p.Kind == "moonraker" && start {
+		var refused *boxRefusal
+		if box, refused = s.boxStartOf(r.Context(), j, p, body.SlotMap, body.PrintOptions, body.SoakOnce, body.Override); refused != nil {
+			writeJSON(w, 409, refused)
+			return
+		}
+	}
 	client := s.clientIP(r)
 	if ok, retry := s.sends.allow(client); !ok {
 		w.Header().Set("Retry-After", fmt.Sprint(min(retry, 86400)))
@@ -754,7 +769,7 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	for _, t := range amsMapping {
 		options.useAMS = options.useAMS || t >= 0
 	}
-	go s.runSend(ctx, stopTimeout, j, t, p, f, client, options, resend)
+	go s.runSend(ctx, stopTimeout, j, t, p, f, client, options, box, resend)
 	w.Header().Set("Location", "/api/jobs/"+j.ID+"/send")
 	writeJSON(w, 202, &view)
 }
@@ -779,6 +794,7 @@ type upload struct {
 	starting       func()
 	stored         func()
 	options        bambuOptions
+	box            *boxStart
 	resend, onCard bool
 	outcome        string
 }
@@ -796,7 +812,7 @@ type bambuOptions struct {
 	amsMapping2                                             []bambuTrayAddress
 }
 
-func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j *Job, t *Transfer, p *PrinterConfig, f *os.File, client string, options bambuOptions, resend bool) {
+func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j *Job, t *Transfer, p *PrinterConfig, f *os.File, client string, options bambuOptions, box *boxStart, resend bool) {
 	defer f.Close()
 	m := s.sends
 	began := time.Now()
@@ -809,7 +825,7 @@ func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j 
 			m.mu.Lock()
 			m.cards[p.Printer+"\x00"+t.Filename] = j.ID
 			m.mu.Unlock()
-		}, options: options, resend: resend}
+		}, options: options, box: box, resend: resend}
 	var message string
 	secret, err := p.secret()
 	u.secret = secret

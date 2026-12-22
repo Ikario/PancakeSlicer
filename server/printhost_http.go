@@ -37,6 +37,20 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 			return "", err
 		}
 	}
+	autostart := u.start
+	if p.Kind == "moonraker" && u.start {
+		box, _, err := fetchBox(ctx, h, base)
+		if err != nil {
+			return "", err
+		}
+		if box != nil && box.Mapping && (u.box == nil || u.box.Map == nil && !u.box.Unused) {
+			return "", &connError{"refused", "This printer needs a slot for every filament before it can start. Open Send to printer and pick the slots."}
+		}
+		if u.box != nil && u.box.Map != nil && (box == nil || !box.Mapping) {
+			return "", &connError{"refused", "The printer no longer accepts slot choices, so nothing was sent. Check its firmware, then send again."}
+		}
+		autostart = u.box.empty()
+	}
 	build := func() (*http.Request, error) {
 		body := progressReader{io.NewSectionReader(u.file, 0, u.size), u.progress}
 		switch p.Kind {
@@ -57,7 +71,7 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 		case "repetier":
 			return repetierUpload(ctx, base, u, body)
 		default:
-			return multipartUpload(ctx, base.JoinPath("server/files/upload").String(), "file", u.filename, u.size, body, [][2]string{{"root", "gcodes"}, {"print", fmt.Sprint(u.start)}})
+			return multipartUpload(ctx, base.JoinPath("server/files/upload").String(), "file", u.filename, u.size, body, [][2]string{{"root", "gcodes"}, {"print", fmt.Sprint(autostart)}})
 		}
 	}
 	var resp *http.Response
@@ -88,6 +102,26 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 		return "", &connError{"storage", "Oops! The print file is too large for the printer's onboard storage."}
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
 		return "", fmt.Errorf("The printer returned HTTP %d%s", resp.StatusCode, printerMessage(resp))
+	}
+	if u.start && p.Kind == "moonraker" && !autostart {
+		var reply struct {
+			Item struct {
+				Path string `json:"path"`
+				Root string `json:"root"`
+			} `json:"item"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&reply); err != nil || reply.Item.Path == "" || reply.Item.Root != "gcodes" {
+			return "", &connError{"refused", "The upload finished, but the printer didn't confirm where it saved the file, so the print wasn't started."}
+		}
+		u.starting()
+		switch err := startBox(ctx, h, base, u, reply.Item.Path); {
+		case errors.Is(err, errStartUnknown):
+			u.outcome = "unconfirmed"
+			return u.placed() + ", but the connection dropped while starting. It isn't known whether the print started. Check " + p.Name + " before sending again.", nil
+		case err != nil:
+			return "", err
+		}
+		return "Uploaded " + u.filename + " to " + p.Name + " and started printing.", nil
 	}
 	if u.start && p.Kind == "moonraker" {
 		var reply struct {

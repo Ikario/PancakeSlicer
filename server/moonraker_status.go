@@ -47,10 +47,13 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 	st := PrinterStatus{Online: true}
 	var q struct {
 		Result struct {
-			Status moonrakerStatus `json:"status"`
+			Status struct {
+				moonrakerStatus
+				moonrakerBoxObjects
+			} `json:"status"`
 		} `json:"result"`
 	}
-	code, err := h.call(ctx, "GET", base.JoinPath("/printer/objects/query").String()+"?print_stats&virtual_sdcard&display_status&extruder&heater_bed", nil, &q)
+	code, err := h.call(ctx, "GET", base.JoinPath("/printer/objects/query").String()+"?print_stats&virtual_sdcard&display_status&extruder&heater_bed&"+moonrakerBoxQuery, nil, &q)
 	if err != nil {
 		if code == http.StatusServiceUnavailable || code == http.StatusBadRequest {
 			st.State, st.Detail = "error", err.Error()
@@ -58,7 +61,7 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 		}
 		return st, err
 	}
-	s := q.Result.Status
+	s := q.Result.Status.moonrakerStatus
 	var metadata moonrakerMetadata
 	if s.PrintStats.Filename != "" && (s.PrintStats.State == "printing" || s.PrintStats.State == "paused") {
 		var response struct {
@@ -81,6 +84,9 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 	}
 	if s.Bed != nil {
 		st.Bed = &Temp{Actual: s.Bed.Temperature, Target: s.Bed.Target}
+	}
+	if st.Box, st.Trays, err = readBox(q.Result.Status.moonrakerBoxObjects); err != nil {
+		st.Messages = append(st.Messages, PrinterMessage{Code: "moonraker_box", Message: err.Error()})
 	}
 	return st, nil
 }
