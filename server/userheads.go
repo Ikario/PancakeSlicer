@@ -15,6 +15,14 @@ var userHeadID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func userHeadDir(c Config) string { return filepath.Join(c.DataDir, "nonplanar", "heads") }
 
+func isUserHead(c Config, id string) bool {
+	if !userHeadID.MatchString(id) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(userHeadDir(c), id+".json"))
+	return err == nil
+}
+
 func (s *Server) listUserHeads(w http.ResponseWriter, r *http.Request) {
 	entries, err := os.ReadDir(userHeadDir(s.cfg))
 	out := []json.RawMessage{}

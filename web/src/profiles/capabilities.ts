@@ -9,7 +9,7 @@ export interface MethodArtifact {
   wave_modes?: readonly string[];
 }
 export interface MethodContext {
-  printer: { known: boolean; config: Config; axes?: readonly string[] };
+  printer: { known: boolean; config: Config; axes?: readonly string[]; unmeasured?: boolean };
   effectiveConfig?: Config;
   engine: { artifact_manifest?: MethodArtifact };
 }
@@ -47,6 +47,7 @@ export function deriveMethodAvailability(context: MethodContext): MethodAvailabi
       if (disabled) reason = disabled;
       else if (!known) { reason = 'Check your printer\'s axes, kinematics, and nozzle settings before using this slicing method.'; recovery = 'repair_printer'; }
       else if (rule.hardware === 'rotary' && !rotary) reason = 'This slicing method requires a printer with rotary axes configured.';
+      else if (context.printer.unmeasured) reason = 'Curved printing is off for the K2 Plus until you measure its print head and select it as your own head profile under Printer settings. Use flat layers for now.';
       else if (DEMO) {  }
       else if (rule.readiness && (!verified || artifact?.features?.[rule.readiness as 'curved_tops' | 'nonplanar_wave'] !== true
         || rule.target === 'wave' && !artifact?.wave_modes?.includes(rule.id))) { reason = 'This slicing method isn\'t available in the current engine build.'; recovery = 'update_engine'; }

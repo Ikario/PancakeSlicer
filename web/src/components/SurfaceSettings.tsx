@@ -4,6 +4,7 @@ import { probeEngine, useEngineHealth } from '../flow/engine-health';
 import type { Config, ConfigValue } from '../api/types';
 import { OPTIONS, modeVisible, type OptionDef, type OptionMode } from '../options';
 import { methodSelectionProblem, type MethodAvailability, type MethodAvailabilityResult } from '../profiles/capabilities';
+import { loadHeadIndex } from '../heads';
 import { getState, resetOption, setOption, setState, useStore } from '../state/store';
 import { openSlantPlane, slantTarget } from '../plater/slant';
 import { toolArtifactManifest } from '../api/client';
@@ -14,6 +15,7 @@ import './process-settings.css';
 
 const shortReason = (m: MethodAvailability) => m.recovery === 'update_engine' ? (toolArtifactManifest ? 'Not in this engine build' : 'Engine still starting')
   : m.recovery === 'repair_printer' ? 'Printer axes unknown'
+  : /measure/.test(m.reason ?? '') ? 'Measure the print head first'
   : /rotary/i.test(m.reason ?? '') ? 'Needs rotary axes'
   : /Auto/.test(m.reason ?? '') ? 'Experimental on this printer' : 'Not available';
 const openMethodChoice = (key: string) => {
@@ -140,6 +142,7 @@ export function SurfaceSettings({config,system,availability,editor,unsaved,uiMod
     </div>;
   };
   useSettingsGroups();
+  useEffect(() => void loadHeadIndex().catch(() => undefined), []);
   const ready = mode === 'off' || availability.allowedModes.includes(mode);
   const rows = methodRows(mode, availability.printer.rotary);
   const shown = (key: string) => key === PLANE || !!OPTIONS[key] && (modeVisible(OPTIONS[key].mode, uiMode) || OPTIONS[key].mode !== 'develop');

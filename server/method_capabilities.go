@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
 )
 
 //go:embed method_capabilities.json
@@ -79,6 +80,7 @@ func positiveNozzles(value any) bool {
 func (s *Server) methodDecisions(printer map[string]any) []methodDecision {
 	axes := methodTable.KinematicsAxes[fmt.Sprint(printer["nonplanar_kinematics"])]
 	known := printer["printer_technology"] == "FFF" && axes > 0 && positiveNozzles(printer["nozzle_diameter"])
+	unmeasured := s.catalog.UnmeasuredHead(fmt.Sprint(printer["printer_model"]), fmt.Sprint(printer["nonplanar_head"]))
 	rotary := known && printer["nonplanar_kinematics"] != "none" && axes >= 4
 	artifact := map[string]any{}
 	if h := s.jobs.cfg.NativeHealth; h != nil {
@@ -109,6 +111,8 @@ func (s *Server) methodDecisions(printer map[string]any) []methodDecision {
 				d.Recovery = "repair_printer"
 			case rule.Hardware == "rotary" && !rotary:
 				d.Reason = "This method requires configured rotary axes."
+			case unmeasured:
+				d.Reason = "Curved printing is off for the K2 Plus until you measure its print head and select it as your own head profile under Printer settings. Use flat layers for now."
 			case rule.Readiness != "" && (!ready || !af[rule.Readiness] || rule.Target == "wave" && !slices.Contains(waveModes, rule.ID)):
 				d.Reason = "This method is not ready in the current engine bundle."
 				d.Recovery = "update_engine"

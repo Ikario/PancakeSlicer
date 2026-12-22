@@ -533,6 +533,13 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 			out.engineOverrides[k] = true
 		}
 	}
+	if c.UnmeasuredHead(FirstConfigText(out.Config["printer_model"]), FirstConfigText(out.Config["nonplanar_head"])) {
+		for _, k := range []string{"nonplanar_mode", "nonplanar_wave"} {
+			if _, chosen := in.Project.Process[k]; !chosen && nonplanarMode(FirstConfigText(out.Config[k])) {
+				out.put(k, json.RawMessage(`"off"`), "record")
+			}
+		}
+	}
 	if FirstConfigText(out.Config["nonplanar_mode"]) == FastCurvedTops {
 		out.Config["nonplanar_mode"] = json.RawMessage(`"` + CurvedTops + `"`)
 		out.Config["nonplanar_curved_top_layers"] = json.RawMessage(`1`)
@@ -628,8 +635,12 @@ func swapConfig(out *SliceConfig, printer *Printer, machine *Preset, filaments i
 	}
 }
 
+func (c *Catalog) UnmeasuredHead(model, head string) bool {
+	return model == K2Plus && (c.OwnHead == nil || !c.OwnHead(head))
+}
+
 func startChamberConfig(out *SliceConfig, printer *Printer, filaments int) {
-	if printer.Model != "Creality K2 Plus" || !strings.Contains(FirstConfigText(out.Config["machine_start_gcode"]), " CHAMBER_TEMP=") {
+	if printer.Model != K2Plus || !strings.Contains(FirstConfigText(out.Config["machine_start_gcode"]), " CHAMBER_TEMP=") {
 		return
 	}
 	off := make([]string, max(1, filaments))
@@ -850,6 +861,8 @@ func PlateNonplanar(plate []byte) bool {
 }
 
 const GenericHead = "generic-conservative"
+
+const K2Plus = "Creality K2 Plus"
 
 var printFilamentKeys = []string{"wall_filament", "sparse_infill_filament", "solid_infill_filament", "support_filament", "support_interface_filament"}
 
