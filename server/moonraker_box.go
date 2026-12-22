@@ -235,9 +235,11 @@ type gcodeFile struct {
 	Tools     map[int]bool
 	Start     string
 	Curved    bool
+	Lifts     bool
 }
 
-var gcodeFooterField = regexp.MustCompile(`^;[ \t]*(filament used \[mm\]|filament_colour|filament_type|nonplanar_clearance_mode)[ \t]*=[ \t]*([^\r\n]*)`)
+var gcodeFooterField = regexp.MustCompile(`^;[ \t]*(filament used \[mm\]|filament_colour|filament_type|nonplanar_clearance_mode|change_filament_gcode)[ \t]*=[ \t]*([^\r\n]*)`)
+var changeLift = regexp.MustCompile(`z_after_toolchange\s*\+`)
 var gcodeTool = regexp.MustCompile(`^T(\d{1,3})(?:[ \t;].*)?$`)
 var gcodeStartValue = regexp.MustCompile(`\b(MIN_CHAMBER_TEMP|CHAMBER_TEMP)=(-?[\d.]+)`)
 
@@ -278,6 +280,7 @@ func readGcodeFile(path string) (*gcodeFile, error) {
 	}
 	mode := strings.TrimSpace(fields["nonplanar_clearance_mode"])
 	out.Curved = mode != "" && mode != "off"
+	out.Lifts = changeLift.MatchString(fields["change_filament_gcode"])
 	list := func(key string, i int) string {
 		values := strings.Split(fields[key], ";")
 		if i >= len(values) {
@@ -328,6 +331,7 @@ type boxStart struct {
 	Options     map[string]int
 	Soak        *int
 	ColdChamber int
+	Curved      bool
 }
 
 func (b *boxStart) empty() bool {
@@ -457,12 +461,12 @@ func startBox(ctx context.Context, h *hostSession, base *url.URL, u *upload, upl
 		}
 		info := q.Result.Status.Box.Info
 		if info == nil || info.Filename != uploaded {
-			return &connError{"refused", "The file is on the printer but wasn't started: the printer checked a different file. Send it again."}
+			return &connError{"unstarted", "The file is on the printer but wasn't started: the printer checked a different file. Send it again."}
 		}
 		used := map[int]bool{}
 		for _, t := range info.Tools {
 			if t.Tool == nil || used[*t.Tool] {
-				return &connError{"refused", "The file is on the printer but wasn't started: the printer listed the file's filaments in a way PancakeSlicer doesn't know."}
+				return &connError{"unstarted", "The file is on the printer but wasn't started: the printer listed the file's filaments in a way PancakeSlicer doesn't know."}
 			}
 			used[*t.Tool] = true
 		}
@@ -471,14 +475,14 @@ func startBox(ctx context.Context, h *hostSession, base *url.URL, u *upload, upl
 			same = same && used[tool]
 		}
 		if !same {
-			return &connError{"refused", "The file is on the printer but wasn't started: the filaments in the file don't match the slots you chose. Choose the slots again."}
+			return &connError{"unstarted", "The file is on the printer but wasn't started: the filaments in the file don't match the slots you chose. Choose the slots again."}
 		}
 		box, trays, err := fetchBox(ctx, h, base)
 		if err == nil {
 			err = u.box.locate(box, trays)
 		}
 		if err != nil {
-			return &connError{"refused", "The file is on the printer but wasn't started: " + strings.TrimSuffix(err.Error(), ".") + ". Check the slots, then send again."}
+			return &connError{"unstarted", "The file is on the printer but wasn't started: " + strings.TrimSuffix(err.Error(), ".") + ". Check the slots, then send again."}
 		}
 	}
 	code, err := h.script(ctx, base, u.box.command(quoted))

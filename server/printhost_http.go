@@ -44,10 +44,10 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 			return "", err
 		}
 		if box != nil && box.Mapping && (u.box == nil || u.box.Trays == nil) {
-			return "", &connError{"refused", "This printer needs a slot for every filament before it can start. Open Send to printer and pick the slots."}
+			return "", &connError{"unstarted", "This printer needs a slot for every filament before it can start. Open Send to printer and pick the slots."}
 		}
 		if u.box != nil && u.box.Trays != nil && (box == nil || !box.Mapping) {
-			return "", &connError{"refused", "The printer no longer accepts slot choices, so nothing was sent. Check its firmware, then send again."}
+			return "", &connError{"unstarted", "The printer no longer accepts slot choices, so nothing was sent. Check its firmware, then send again."}
 		}
 		autostart = u.box.empty()
 	}
@@ -111,7 +111,7 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 			} `json:"item"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&reply); err != nil || reply.Item.Path == "" || reply.Item.Root != "gcodes" {
-			return "", &connError{"refused", "The upload finished, but the printer didn't confirm where it saved the file, so the print wasn't started."}
+			return "", &connError{"unstarted", "The upload finished, but the printer didn't confirm where it saved the file, so the print wasn't started."}
 		}
 		u.starting()
 		switch err := startBox(ctx, h, base, u, reply.Item.Path); {
@@ -124,6 +124,9 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 		message := "Uploaded " + u.filename + " to " + p.Name + " and started printing."
 		if u.box.ColdChamber > 0 {
 			message += fmt.Sprintf(" It won't wait for the chamber to reach %d °C. Set Minimal chamber temperature in the filament settings to make it wait.", u.box.ColdChamber)
+		}
+		if u.box.Curved {
+			message += " It has curved layers, so automatic spool run-out swapping must be off on the printer: its lift may not clear them."
 		}
 		return message, nil
 	}

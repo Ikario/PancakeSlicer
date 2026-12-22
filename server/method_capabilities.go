@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
 )
 
 //go:embed method_capabilities.json
@@ -112,7 +111,7 @@ func (s *Server) methodDecisions(printer map[string]any) []methodDecision {
 			case rule.Hardware == "rotary" && !rotary:
 				d.Reason = "This method requires configured rotary axes."
 			case unmeasured:
-				d.Reason = "Curved printing is off for the K2 Plus until you measure its print head and select it as your own head profile under Printer settings. Use flat layers for now."
+				d.Reason = "Curved printing is off for the K2 Plus until you measure its print head and select it as your own head profile under Printer settings. An unedited copy of a built-in head doesn't count. Use flat layers for now."
 			case rule.Readiness != "" && (!ready || !af[rule.Readiness] || rule.Target == "wave" && !slices.Contains(waveModes, rule.ID)):
 				d.Reason = "This method is not ready in the current engine bundle."
 				d.Recovery = "update_engine"

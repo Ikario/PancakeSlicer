@@ -904,7 +904,7 @@ func sendFailure(err error) (string, string) {
 	var ftp *ftpError
 	switch {
 	case errors.As(err, &conn):
-		reason = map[string]string{"access_code": "credentials", "developer_mode": "developer_mode", "refused": "refused", "busy": "busy",
+		reason = map[string]string{"access_code": "credentials", "developer_mode": "developer_mode", "refused": "refused", "unstarted": "unstarted", "busy": "busy",
 			"storage": "storage", "timeout": "timeout"}[conn.stage]
 	case errors.As(err, &ftp) && (ftp.code == 452 || ftp.code == 552):
 		reason = "storage"

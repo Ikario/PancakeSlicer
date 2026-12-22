@@ -297,6 +297,8 @@ func (s *Server) boxStartRefusal(p *PrinterConfig, box *BoxStatus, file *gcodeFi
 		return refuse("box_filaments_unknown")
 	case !file.firmwareStart():
 		return refuse("box_start_gcode")
+	case file.Curved && len(file.Tools) > 1 && !file.Lifts:
+		return refuse("box_curved_lift")
 	}
 	return nil
 }
@@ -337,7 +339,7 @@ func (s *Server) boxStartOf(ctx context.Context, j *Job, p *PrinterConfig, chose
 		}
 		return nil, &boxRefusal{failure: *failed, Plan: &plan}
 	}
-	out.Trays, out.ColdChamber = mapped, file.coldChamber()
+	out.Trays, out.ColdChamber, out.Curved = mapped, file.coldChamber(), file.Curved
 	return out, nil
 }
 

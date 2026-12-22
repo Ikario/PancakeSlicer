@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 )
 
@@ -15,12 +16,40 @@ var userHeadID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func userHeadDir(c Config) string { return filepath.Join(c.DataDir, "nonplanar", "heads") }
 
-func isUserHead(c Config, id string) bool {
+type headBoxes []struct {
+	Min [3]float64 `json:"min"`
+	Max [3]float64 `json:"max"`
+}
+
+func readHeadBoxes(path string) headBoxes {
+	var head struct {
+		Boxes headBoxes `json:"boxes"`
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &head) != nil {
+		return nil
+	}
+	return head.Boxes
+}
+
+func isMeasuredHead(c Config, id string) bool {
 	if !userHeadID.MatchString(id) {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(userHeadDir(c), id+".json"))
-	return err == nil
+	own := readHeadBoxes(filepath.Join(userHeadDir(c), id+".json"))
+	if len(own) == 0 {
+		return false
+	}
+	bundled, err := filepath.Glob(filepath.Join(c.Resources, "nonplanar", "heads", "*.json"))
+	if err != nil || len(bundled) == 0 {
+		return false
+	}
+	for _, path := range bundled {
+		if slices.Equal(own, readHeadBoxes(path)) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) listUserHeads(w http.ResponseWriter, r *http.Request) {
