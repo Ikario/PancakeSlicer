@@ -237,9 +237,10 @@ type gcodeFile struct {
 	Curved    bool
 	Lifts     bool
 	DeepTouch bool
+	Contact   bool
 }
 
-var gcodeFooterField = regexp.MustCompile(`^;[ \t]*(filament used \[mm\]|filament_colour|filament_type|nonplanar_clearance_mode|nonplanar_collision_tolerance|change_filament_gcode)[ \t]*=[ \t]*([^\r\n]*)`)
+var gcodeFooterField = regexp.MustCompile(`^;[ \t]*(filament used \[mm\]|filament_colour|filament_type|nonplanar_clearance_mode|nonplanar_wave|nonplanar_hits|nonplanar_grazes|nonplanar_collision_tolerance|change_filament_gcode)[ \t]*=[ \t]*([^\r\n]*)`)
 var changeLift = regexp.MustCompile(`z_after_toolchange\s*\+`)
 var gcodeTool = regexp.MustCompile(`^T(\d{1,3})(?:[ \t;].*)?$`)
 var gcodeStartValue = regexp.MustCompile(`\b(MIN_CHAMBER_TEMP|CHAMBER_TEMP)=(-?[\d.]+)`)
@@ -279,8 +280,14 @@ func readGcodeFile(path string) (*gcodeFile, error) {
 			return nil, err
 		}
 	}
-	mode := strings.TrimSpace(fields["nonplanar_clearance_mode"])
-	out.Curved = mode != "" && mode != "off"
+	set := func(key string) bool {
+		mode := strings.TrimSpace(fields[key])
+		return mode != "" && mode != "off"
+	}
+	_, checked := fields["nonplanar_hits"]
+	waved := set("nonplanar_wave")
+	out.Curved = checked || waved || set("nonplanar_clearance_mode")
+	out.Contact = (checked || waved) && !clearOfContact(fields)
 	out.DeepTouch = out.Curved && aboveContactTolerance(fields["nonplanar_collision_tolerance"])
 	out.Lifts = changeLift.MatchString(fields["change_filament_gcode"])
 	list := func(key string, i int) string {
@@ -301,6 +308,17 @@ func readGcodeFile(path string) (*gcodeFile, error) {
 		}
 	}
 	return out, nil
+}
+
+// clearOfContact reports whether the engine finished its clearance check without a hit. Until it does,
+// the file holds 0 hits and a placeholder far above any real number of grazes.
+func clearOfContact(fields map[string]string) bool {
+	hits, err := strconv.ParseUint(strings.TrimSpace(fields["nonplanar_hits"]), 10, 64)
+	if err != nil || hits > 0 {
+		return false
+	}
+	grazes, err := strconv.ParseUint(strings.TrimSpace(fields["nonplanar_grazes"]), 10, 64)
+	return err == nil && grazes < 1e12
 }
 
 func (g *gcodeFile) listsEveryTool() bool {

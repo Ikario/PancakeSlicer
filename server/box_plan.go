@@ -241,10 +241,15 @@ type boxRefusal struct {
 	Plan *sendPlan `json:"plan,omitempty"`
 }
 
-func (s *Server) boxPlan(j *Job, trays []AMSTray) (sendPlan, *gcodeFile, error) {
+func (s *Server) boxPlan(j *Job, p *PrinterConfig, trays []AMSTray) (sendPlan, *gcodeFile, error) {
 	file, err := readGcodeFile(j.OutputPath(j.Request.Output))
 	if err != nil {
 		return sendPlan{}, nil, err
+	}
+	// Only some curved methods write their contact count in the file, so every curved file is checked again.
+	if file.Curved && !file.Contact && s.isK2Plus(p) {
+		v := j.morphClearance(s.cfg)
+		file.Contact = !v.Checked || v.Hits > 0
 	}
 	lib, err := s.libraryDocument()
 	if err != nil {
@@ -269,7 +274,7 @@ func (s *Server) getBoxPlan(w http.ResponseWriter, r *http.Request, j *Job, p *P
 			fail(w, 409, "box_slots_unready", p.Name)
 			return
 		}
-		if plan, file, err = s.boxPlan(j, trays); err != nil {
+		if plan, file, err = s.boxPlan(j, p, trays); err != nil {
 			fail(w, 500, "couldnt_read_exported_print")
 			return
 		}
@@ -287,12 +292,18 @@ func (s *Server) isK2Plus(p *PrinterConfig) bool {
 }
 
 func (s *Server) boxStartRefusal(p *PrinterConfig, box *BoxStatus, file *gcodeFile) *failure {
-	refuse := func(code string) *failure { f := newFailure(code, p.Name); return &f }
+	return boxFileRefusal(p.Name, s.isK2Plus(p), box, file)
+}
+
+func boxFileRefusal(name string, k2Plus bool, box *BoxStatus, file *gcodeFile) *failure {
+	refuse := func(code string) *failure { f := newFailure(code, name); return &f }
 	switch {
-	case file.DeepTouch && s.isK2Plus(p):
+	case file.DeepTouch && k2Plus:
 		return refuse("box_curved_contact")
+	case file.Contact && k2Plus:
+		return refuse("box_curved_hits")
 	case box == nil || !box.Mapping:
-		if s.isK2Plus(p) {
+		if k2Plus {
 			return refuse("box_missing")
 		}
 	case !file.listsEveryTool():
@@ -327,7 +338,7 @@ func (s *Server) boxStartOf(ctx context.Context, j *Job, p *PrinterConfig, chose
 	if !box.Ready {
 		return nil, refuse("box_slots_unready", p.Name)
 	}
-	plan, file, err := s.boxPlan(j, trays)
+	plan, file, err := s.boxPlan(j, p, trays)
 	if err != nil {
 		return nil, refuse("couldnt_read_exported_print")
 	}

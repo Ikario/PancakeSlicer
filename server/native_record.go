@@ -406,9 +406,24 @@ func (j *Job) morphClearance(c Config) clearanceVerdict {
 			j.log("server", "clearance verification found no G-code")
 			return
 		}
+		datadir, err := os.MkdirTemp("", "clearance-")
+		if err != nil {
+			j.log("server", "clearance verification: "+err.Error())
+			return
+		}
+		defer os.RemoveAll(datadir)
+		if err := copyUserHeads(c, datadir); err != nil {
+			j.log("server", "clearance verification: "+err.Error())
+			return
+		}
+		// The engine falls back to the printer's own head without a word when it cannot find the named one.
+		if head := gcodeSettings(gcode, "nonplanar_head")["nonplanar_head"]; head != "" && !headExists(c, datadir, head) {
+			j.log("server", "clearance verification: the print head "+head+" is not saved here")
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), verifierTimeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, c.Tool, "--verify-gcode", gcode, "--profiles", filepath.Join(c.Resources, "profiles"))
+		cmd := exec.CommandContext(ctx, c.Tool, "--verify-gcode", gcode, "--profiles", filepath.Join(c.Resources, "profiles"), "--datadir", datadir)
 		cmd.Env = engineEnv(os.TempDir())
 		out, err := cmd.Output()
 		v := clearanceVerdict{}
@@ -461,6 +476,15 @@ func (j *Job) morphClearance(c Config) clearanceVerdict {
 		j.log("server", "clearance verification gave no count: "+why)
 	})
 	return j.clearance
+}
+
+func headExists(c Config, datadir, head string) bool {
+	for _, root := range []string{c.Resources, datadir} {
+		if _, err := os.Stat(filepath.Join(root, "nonplanar", "heads", head+".json")); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (j *Job) curveRefusal() string {

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -28,20 +29,81 @@ func TestCurvedContactProblem(t *testing.T) {
 	}
 }
 
-func TestReadGcodeContactTolerance(t *testing.T) {
-	for text, deep := range map[string]bool{
-		"; nonplanar_clearance_mode = smooth_morph\n; nonplanar_collision_tolerance = 1\n":   false,
-		"; nonplanar_clearance_mode = smooth_morph\n; nonplanar_collision_tolerance = 1.5\n": true,
-		"; nonplanar_clearance_mode = off\n; nonplanar_collision_tolerance = 3\n":            false,
-		"; nonplanar_collision_tolerance = 3\n":                                              false,
+func TestReadGcodeCurved(t *testing.T) {
+	const verified, unfinished = "; nonplanar_grazes = 6                   \n", "; nonplanar_grazes = 13849203847562910384\n"
+	const curved, wave = "; nonplanar_clearance_mode = smooth_morph\n", "; nonplanar_clearance_mode = off\n; nonplanar_wave = whole A=2 λ=20\n"
+	const clear, hits = "; nonplanar_hits = 0                   \n", "; nonplanar_hits = 41476               \n"
+	const lift = "; change_filament_gcode = G1 Z{z_after_toolchange + 0.4} F600\n"
+	for _, c := range []struct {
+		text, refusal string
+		tools         int
+	}{
+		{curved + verified + clear, "", 1},
+		{curved + verified + clear + "; nonplanar_collision_tolerance = 1\n", "", 1},
+		{curved + verified + clear + "; nonplanar_collision_tolerance = 1.5\n", "box_curved_contact", 1},
+		{curved + verified + hits, "box_curved_hits", 1},
+		{curved, "", 1},
+		{curved + unfinished + clear, "box_curved_hits", 1},
+		{wave + verified + clear, "", 1},
+		{wave + verified + hits, "box_curved_hits", 1},
+		{wave, "box_curved_hits", 1},
+		{wave + verified + clear + "; nonplanar_collision_tolerance = 2\n", "box_curved_contact", 1},
+		{wave + verified + clear, "box_curved_lift", 2},
+		{wave + verified + clear + lift, "", 2},
+		{"; nonplanar_clearance_mode = off\n" + verified + hits, "box_curved_hits", 1},
+		{"; nonplanar_clearance_mode = off\n; nonplanar_collision_tolerance = 3\n", "", 2},
+		{"", "", 1},
 	} {
+		text := "START_PRINT EXTRUDER_TEMP=220 CHAMBER_TEMP=0\nT0\n" + c.text + "; filament used [mm] = 10"
+		if c.tools == 2 {
+			text = "T1\n" + text + ", 10"
+		}
 		path := filepath.Join(t.TempDir(), "a.gcode")
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(text+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		file, err := readGcodeFile(path)
-		if err != nil || file.DeepTouch != deep {
-			t.Errorf("%q: deep = %v, err = %v", text, file.DeepTouch, err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if f := boxFileRefusal("K2", true, &BoxStatus{Mapping: true}, file); f != nil {
+			got = f.Code
+		}
+		if got != c.refusal {
+			t.Errorf("%q with %d tools: refused with %q, want %q", c.text, c.tools, got, c.refusal)
+		}
+	}
+}
+
+func TestClearanceUsesSavedHead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in engine is a shell script")
+	}
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "engine")
+	script := "#!/bin/sh\n[ \"$5\" = --datadir ] && [ -f \"$6/nonplanar/heads/mine.json\" ] && echo clearance_hit_moves 0 || echo clearance_hit_moves 7\n"
+	c := Config{Options: &cachedResponse{}, Tool: tool, Resources: filepath.Join(dir, "resources"), DataDir: filepath.Join(dir, "data")}
+	if err := os.WriteFile(tool, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(userHeadDir(c), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userHeadDir(c), "mine.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for head, checked := range map[string]bool{"mine": true, "deleted": false} {
+		j := &Job{Dir: t.TempDir(), changed: make(chan struct{})}
+		path := j.OutputPath("gcode")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("; nonplanar_head = "+head+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if v := j.morphClearance(c); v.Checked != checked || v.Hits != 0 {
+			t.Errorf("head %s: checked %v with %d hits, want checked %v with none", head, v.Checked, v.Hits, checked)
 		}
 	}
 }
