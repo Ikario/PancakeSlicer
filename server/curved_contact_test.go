@@ -107,3 +107,14 @@ func TestClearanceUsesSavedHead(t *testing.T) {
 		}
 	}
 }
+
+func TestStartWithoutSlots(t *testing.T) {
+	for _, box := range []*BoxStatus{nil, {}} {
+		if f := boxFileRefusal("K2", true, box, nil); f == nil || f.Code != "box_missing" {
+			t.Errorf("K2 Plus without slots: %v, want box_missing", f)
+		}
+		if f := boxFileRefusal("Klipper", false, box, nil); f != nil {
+			t.Errorf("other printer without slots: refused with %q", f.Code)
+		}
+	}
+}

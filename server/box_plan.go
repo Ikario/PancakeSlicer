@@ -298,9 +298,9 @@ func (s *Server) boxStartRefusal(p *PrinterConfig, box *BoxStatus, file *gcodeFi
 func boxFileRefusal(name string, k2Plus bool, box *BoxStatus, file *gcodeFile) *failure {
 	refuse := func(code string) *failure { f := newFailure(code, name); return &f }
 	switch {
-	case file.DeepTouch && k2Plus:
+	case k2Plus && file != nil && file.DeepTouch:
 		return refuse("box_curved_contact")
-	case file.Contact && k2Plus:
+	case k2Plus && file != nil && file.Contact:
 		return refuse("box_curved_hits")
 	case box == nil || !box.Mapping:
 		if k2Plus {
