@@ -289,6 +289,8 @@ func (s *Server) isK2Plus(p *PrinterConfig) bool {
 func (s *Server) boxStartRefusal(p *PrinterConfig, box *BoxStatus, file *gcodeFile) *failure {
 	refuse := func(code string) *failure { f := newFailure(code, p.Name); return &f }
 	switch {
+	case file.DeepTouch && s.isK2Plus(p):
+		return refuse("box_curved_contact")
 	case box == nil || !box.Mapping:
 		if s.isK2Plus(p) {
 			return refuse("box_missing")

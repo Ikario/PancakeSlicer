@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
 )
 
 //go:embed method_capabilities.json
@@ -170,6 +172,28 @@ func methodSelection(config map[string]any, decisions []methodDecision) *methodP
 	}
 	return nil
 }
+
+// k2ContactTolerance is the deepest head contact, in mm, that a measured K2 Plus head leaves room for.
+const k2ContactTolerance = 1
+
+func aboveContactTolerance(value any) bool {
+	text := strings.TrimSpace(fmt.Sprint(value))
+	if value == nil || text == "" {
+		return false
+	}
+	n, err := strconv.ParseFloat(text, 64)
+	return err != nil || math.IsNaN(n) || n > k2ContactTolerance
+}
+
+func curvedContactProblem(config map[string]any) *methodProblem {
+	for _, key := range []string{"nonplanar_mode", "nonplanar_wave"} {
+		if id := config[key]; id != nil && id != "off" && id != "" && aboveContactTolerance(config["nonplanar_collision_tolerance"]) {
+			return &methodProblem{Message: "On the K2 Plus, the collision tolerance for curved layers can't be above 1 mm: the print head could hit the print. Set it back to 1, then slice again.", Code: "mode_incompatible", Method: fmt.Sprint(id), Recovery: "change_method", AllowedModes: []string{}, AllowedWaveModes: []string{}}
+		}
+	}
+	return nil
+}
+
 func (s *Server) validateJobMethods(j *Job, req JobRequest, presets *jobPresets) *methodProblem {
 	if req.SupportFins || req.Output == "3mf" || overlayOutput(req.Output) || req.Orient || req.Arrange || req.WipeTower || req.Explode || req.Cut != "" || req.MeshOp != "" {
 		return nil
@@ -201,7 +225,14 @@ func (s *Server) validateJobMethods(j *Job, req JobRequest, presets *jobPresets)
 		config["nonplanar_mode"] = "off"
 	}
 	decisions := s.methodDecisions(printer)
-	if p := methodSelection(config, decisions); p != nil {
+	k2Plus := fmt.Sprint(printer["printer_model"]) == resolve.K2Plus
+	check := func(config map[string]any) *methodProblem {
+		if p := methodSelection(config, decisions); p != nil || !k2Plus {
+			return p
+		}
+		return curvedContactProblem(config)
+	}
+	if p := check(config); p != nil {
 		return p
 	}
 	for _, scope := range projectScopes {
@@ -218,7 +249,7 @@ func (s *Server) validateJobMethods(j *Job, req JobRequest, presets *jobPresets)
 		if req.ForcePlanar {
 			effective["nonplanar_mode"] = "off"
 		}
-		if p := methodSelection(effective, decisions); p != nil {
+		if p := check(effective); p != nil {
 			return p
 		}
 	}
@@ -247,7 +278,7 @@ func (s *Server) validateJobMethods(j *Job, req JobRequest, presets *jobPresets)
 			if req.ForcePlanar {
 				effective["nonplanar_mode"] = "off"
 			}
-			if p := methodSelection(effective, decisions); p != nil {
+			if p := check(effective); p != nil {
 				return p
 			}
 			for _, key := range []string{"plates", "objects", "volumes", "ranges", "edits"} {
