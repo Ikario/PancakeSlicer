@@ -625,6 +625,10 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		}
 		amsMapping, amsMapping2 = v0, v1
 	}
+	if start && p.Kind != "moonraker" && s.isK2Plus(p) {
+		fail(w, 409, "box_connection", p.Name)
+		return
+	}
 	var box *boxStart
 	if p.Kind == "moonraker" && start {
 		var refused *boxRefusal

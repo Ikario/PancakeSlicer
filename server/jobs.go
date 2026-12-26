@@ -122,8 +122,9 @@ type Job struct {
 	stageHistory   *stageHistory
 	persistenceErr error
 
-	clearanceOnce sync.Once
-	clearance     clearanceVerdict
+	clearanceMu  sync.Mutex
+	clearanceFor string
+	clearance    clearanceVerdict
 
 	objectsOnce sync.Once
 	objects     []PrintObject

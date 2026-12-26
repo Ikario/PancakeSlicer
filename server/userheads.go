@@ -1,8 +1,11 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -111,6 +114,18 @@ func (s *Server) saveUserHead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Write(b)
+}
+
+// userHeadsPrint changes whenever a saved print head is added, edited or removed.
+func userHeadsPrint(c Config) string {
+	sum := sha256.New()
+	paths, _ := filepath.Glob(filepath.Join(userHeadDir(c), "*.json"))
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		fmt.Fprintf(sum, "%q %d %v\n", filepath.Base(path), len(b), err != nil)
+		sum.Write(b)
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 func copyUserHeads(c Config, datadir string) error {

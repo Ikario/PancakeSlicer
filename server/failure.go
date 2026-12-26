@@ -90,6 +90,7 @@ var failureTexts = map[string]failureText{
 	"slot_mismatch":                        {Text: "Filament %d's tray (%s) holds %s on %s, and this print expects %s.", Step: "Confirm to print from it anyway."},
 	"box_slot_choice_needed":               {Text: "Choose which slot of %[2]s feeds filament %[1]d before starting this print.", Step: "Open Send to printer and pick a slot for every filament, or upload without starting."},
 	"box_slot_choice_incomplete":           {Text: "Pick one slot on %s for every filament this print uses.", Step: "Reopen Send to printer, check the slots, then send again."},
+	"box_connection":                       {Text: "PancakeSlicer can only check and start a print on %s over a Klipper (Moonraker) connection.", Step: "Change the type in the printer's Connection settings to Klipper (Moonraker), or use Upload only."},
 	"box_missing":                          {Text: "%s doesn't report filament slots, so PancakeSlicer can't tell which spool would be used.", Step: "Use Upload only, then start the print at the printer. Check that the community firmware is running if you expected slots here."},
 	"box_filaments_unknown":                {Text: "This file doesn't list every filament it uses, so %s could load the wrong spool.", Step: "Slice again, or use Upload only and choose the slots at the printer."},
 	"box_start_gcode":                      {Text: "This file wasn't sliced with the start G-code that the firmware on %s needs.", Step: "Choose Use this firmware's G-code in the printer's Connection settings, slice again, then print."},

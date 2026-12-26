@@ -400,83 +400,90 @@ func gcodeSettings(path string, keys ...string) map[string]string {
 }
 
 func (j *Job) morphClearance(c Config) clearanceVerdict {
-	j.clearanceOnce.Do(func() {
-		gcode, done, err := plainPath(j.OutputPath("gcode"), filepath.Join(j.Dir, "tmp"))
-		if err != nil {
-			j.log("server", "clearance verification found no G-code")
-			return
-		}
-		defer done()
-		datadir, err := os.MkdirTemp("", "clearance-")
-		if err != nil {
-			j.log("server", "clearance verification: "+err.Error())
-			return
-		}
-		defer os.RemoveAll(datadir)
-		if err := copyUserHeads(c, datadir); err != nil {
-			j.log("server", "clearance verification: "+err.Error())
-			return
-		}
-		// The engine falls back to the printer's own head without a word when it cannot find the named one.
-		if head := gcodeSettings(gcode, "nonplanar_head")["nonplanar_head"]; head != "" && !headExists(c, datadir, head) {
-			j.log("server", "clearance verification: the print head "+head+" is not saved here")
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), verifierTimeout)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, c.Tool, "--verify-gcode", gcode, "--profiles", filepath.Join(c.Resources, "profiles"), "--datadir", datadir)
-		cmd.Env = engineEnv(os.TempDir())
-		out, err := cmd.Output()
-		v := clearanceVerdict{}
-		duct := false
-		for _, line := range strings.Split(string(out), "\n") {
-			f := strings.Fields(line)
-			switch {
-			case len(f) == 2 && f[0] == "clearance_hit_moves":
-				n, perr := strconv.Atoi(f[1])
-				v.Hits, v.Checked = n, perr == nil
-			case len(f) == 2 && f[0] == "clearance_min_mm":
-				v.MinMM, _ = strconv.ParseFloat(f[1], 64)
-			case len(f) == 2 && f[0] == "clearance_duct_moves":
-				v.DuctHits, _ = strconv.Atoi(f[1])
-				duct = true
-			case len(f) > 2 && f[0] == "clearance_hit_classes" && !duct:
-				for k := 1; k+1 < len(f); k += 2 {
-					if f[k] == "body" {
-						v.DuctHits, _ = strconv.Atoi(f[k+1])
-					}
+	heads := userHeadsPrint(c)
+	j.clearanceMu.Lock()
+	defer j.clearanceMu.Unlock()
+	if j.clearanceFor != heads {
+		j.clearanceFor, j.clearance = heads, j.checkClearance(c)
+	}
+	return j.clearance
+}
+
+func (j *Job) checkClearance(c Config) clearanceVerdict {
+	gcode, done, err := plainPath(j.OutputPath("gcode"), filepath.Join(j.Dir, "tmp"))
+	if err != nil {
+		j.log("server", "clearance verification found no G-code")
+		return clearanceVerdict{}
+	}
+	defer done()
+	datadir, err := os.MkdirTemp("", "clearance-")
+	if err != nil {
+		j.log("server", "clearance verification: "+err.Error())
+		return clearanceVerdict{}
+	}
+	defer os.RemoveAll(datadir)
+	if err := copyUserHeads(c, datadir); err != nil {
+		j.log("server", "clearance verification: "+err.Error())
+		return clearanceVerdict{}
+	}
+	// The engine falls back to the printer's own head without a word when it cannot find the named one.
+	if head := gcodeSettings(gcode, "nonplanar_head")["nonplanar_head"]; head != "" && !headExists(c, datadir, head) {
+		j.log("server", "clearance verification: the print head "+head+" is not saved here")
+		return clearanceVerdict{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), verifierTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.Tool, "--verify-gcode", gcode, "--profiles", filepath.Join(c.Resources, "profiles"), "--datadir", datadir)
+	cmd.Env = engineEnv(os.TempDir())
+	out, err := cmd.Output()
+	v := clearanceVerdict{}
+	duct := false
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 2 && f[0] == "clearance_hit_moves":
+			n, perr := strconv.Atoi(f[1])
+			v.Hits, v.Checked = n, perr == nil
+		case len(f) == 2 && f[0] == "clearance_min_mm":
+			v.MinMM, _ = strconv.ParseFloat(f[1], 64)
+		case len(f) == 2 && f[0] == "clearance_duct_moves":
+			v.DuctHits, _ = strconv.Atoi(f[1])
+			duct = true
+		case len(f) > 2 && f[0] == "clearance_hit_classes" && !duct:
+			for k := 1; k+1 < len(f); k += 2 {
+				if f[k] == "body" {
+					v.DuctHits, _ = strconv.Atoi(f[k+1])
 				}
 			}
 		}
-		settings := gcodeSettings(gcode, "nonplanar_collision_tolerance", "nonplanar_duct_graze_limit", "nonplanar_ignore_duct", "nonplanar_collision_check")
-		v.Check = settings["nonplanar_collision_check"]
-		defaults := optionDefaults(c.Options.plain)
-		for key, policy := range map[string]string{"nonplanar_collision_tolerance": "1", "nonplanar_duct_graze_limit": "200", "nonplanar_ignore_duct": "0"} {
-			if _, ok := settings[key]; ok {
-				continue
-			}
-			var value string
-			if raw, ok := defaults[key]; !ok || json.Unmarshal(raw, &value) != nil || value == "" {
-				value = policy
-			}
-			settings[key] = value
-			j.log("server", "clearance verification: "+key+" not in the G-code, using "+value)
+	}
+	settings := gcodeSettings(gcode, "nonplanar_collision_tolerance", "nonplanar_duct_graze_limit", "nonplanar_ignore_duct", "nonplanar_collision_check")
+	v.Check = settings["nonplanar_collision_check"]
+	defaults := optionDefaults(c.Options.plain)
+	for key, policy := range map[string]string{"nonplanar_collision_tolerance": "1", "nonplanar_duct_graze_limit": "200", "nonplanar_ignore_duct": "0"} {
+		if _, ok := settings[key]; ok {
+			continue
 		}
-		tol, e1 := strconv.ParseFloat(settings["nonplanar_collision_tolerance"], 64)
-		limit, e2 := strconv.Atoi(settings["nonplanar_duct_graze_limit"])
-		v.Tolerance, v.DuctLimit, v.IgnoreDuct, v.Settings = tol, limit, settings["nonplanar_ignore_duct"] == "1", e1 == nil && e2 == nil
-		if v.Checked {
-			j.log("server", "verified clearance hit moves "+strconv.Itoa(v.Hits)+" min "+strconv.FormatFloat(v.MinMM, 'f', 3, 64)+" mm duct "+strconv.Itoa(v.DuctHits))
-			j.clearance = v
-			return
+		var value string
+		if raw, ok := defaults[key]; !ok || json.Unmarshal(raw, &value) != nil || value == "" {
+			value = policy
 		}
-		why := "no clearance_hit_moves line"
-		if err != nil {
-			why = sanitizeToolError(err)
-		}
-		j.log("server", "clearance verification gave no count: "+why)
-	})
-	return j.clearance
+		settings[key] = value
+		j.log("server", "clearance verification: "+key+" not in the G-code, using "+value)
+	}
+	tol, e1 := strconv.ParseFloat(settings["nonplanar_collision_tolerance"], 64)
+	limit, e2 := strconv.Atoi(settings["nonplanar_duct_graze_limit"])
+	v.Tolerance, v.DuctLimit, v.IgnoreDuct, v.Settings = tol, limit, settings["nonplanar_ignore_duct"] == "1", e1 == nil && e2 == nil
+	if v.Checked {
+		j.log("server", "verified clearance hit moves "+strconv.Itoa(v.Hits)+" min "+strconv.FormatFloat(v.MinMM, 'f', 3, 64)+" mm duct "+strconv.Itoa(v.DuctHits))
+		return v
+	}
+	why := "no clearance_hit_moves line"
+	if err != nil {
+		why = sanitizeToolError(err)
+	}
+	j.log("server", "clearance verification gave no count: "+why)
+	return clearanceVerdict{}
 }
 
 func headExists(c Config, datadir, head string) bool {

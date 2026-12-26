@@ -140,6 +140,42 @@ func TestClearanceUsesSavedHead(t *testing.T) {
 	}
 }
 
+func TestClearanceFollowsEditedHead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in engine is a shell script")
+	}
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "engine")
+	script := "#!/bin/sh\necho clearance_hit_moves $(cat \"$6/nonplanar/heads/mine.json\")\necho run >> " + filepath.Join(dir, "runs") + "\n"
+	c := Config{Options: &cachedResponse{}, Tool: tool, Resources: filepath.Join(dir, "resources"), DataDir: filepath.Join(dir, "data")}
+	j := &Job{Dir: t.TempDir(), changed: make(chan struct{})}
+	for path, text := range map[string]string{tool: script, j.OutputPath("gcode"): "; nonplanar_head = mine\n"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(userHeadDir(c), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		head string
+		hits int
+	}{{"0", 0}, {"0", 0}, {"7", 7}, {"0", 0}} {
+		if err := os.WriteFile(filepath.Join(userHeadDir(c), "mine.json"), []byte(step.head), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if v := j.morphClearance(c); !v.Checked || v.Hits != step.hits {
+			t.Errorf("head %s: checked %v with %d hits", step.head, v.Checked, v.Hits)
+		}
+	}
+	if runs, _ := os.ReadFile(filepath.Join(dir, "runs")); len(runs) != 3*len("run\n") {
+		t.Errorf("the engine ran %d times, want 3", len(runs)/len("run\n"))
+	}
+}
+
 func TestStartWithoutSlots(t *testing.T) {
 	for _, box := range []*BoxStatus{nil, {}} {
 		if f := boxFileRefusal("K2", true, box, nil); f == nil || f.Code != "box_missing" {
