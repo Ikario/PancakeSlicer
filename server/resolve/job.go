@@ -455,6 +455,7 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 	}
 	out.target = out.printer
 	swapConfig(out, printer, machine, len(keptNozzle))
+	startChamberConfig(out, printer, len(keptNozzle))
 	if err := mapSlotsToNozzles(out, printer, keptNozzle); err != nil {
 		return nil, &resolveError{"printer", 0, "unresolved", err.Error()}
 	}
@@ -530,6 +531,13 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 		})
 		for k := range values {
 			out.engineOverrides[k] = true
+		}
+	}
+	if c.UnmeasuredHead(FirstConfigText(out.Config["printer_model"]), FirstConfigText(out.Config["nonplanar_head"])) {
+		for _, k := range []string{"nonplanar_mode", "nonplanar_wave"} {
+			if _, chosen := in.Project.Process[k]; !chosen && nonplanarMode(FirstConfigText(out.Config[k])) {
+				out.put(k, json.RawMessage(`"off"`), "record")
+			}
 		}
 	}
 	if FirstConfigText(out.Config["nonplanar_mode"]) == FastCurvedTops {
@@ -625,6 +633,22 @@ func swapConfig(out *SliceConfig, printer *Printer, machine *Preset, filaments i
 		}
 
 	}
+}
+
+func (c *Catalog) UnmeasuredHead(model, head string) bool {
+	return model == K2Plus && (c.OwnHead == nil || !c.OwnHead(head))
+}
+
+func startChamberConfig(out *SliceConfig, printer *Printer, filaments int) {
+	if printer.Model != K2Plus || !strings.Contains(FirstConfigText(out.Config["machine_start_gcode"]), " CHAMBER_TEMP=") {
+		return
+	}
+	off := make([]string, max(1, filaments))
+	for i := range off {
+		off[i] = "0"
+	}
+	out.put("activate_chamber_temp_control", must(json.Marshal(off)), "record")
+	out.engineOverrides["activate_chamber_temp_control"] = true
 }
 
 func newSliceConfig() *SliceConfig {
@@ -837,6 +861,8 @@ func PlateNonplanar(plate []byte) bool {
 }
 
 const GenericHead = "generic-conservative"
+
+const K2Plus = "Creality K2 Plus"
 
 var printFilamentKeys = []string{"wall_filament", "sparse_infill_filament", "solid_infill_filament", "support_filament", "support_interface_filament"}
 

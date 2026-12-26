@@ -48,6 +48,7 @@ type PrinterStatus struct {
 	Objects        []PrintObject      `json:"objects,omitempty"`
 	SkippedObjects []string           `json:"skipped_objects,omitempty"`
 	CurrentObject  string             `json:"current_object,omitempty"`
+	Box            *BoxStatus         `json:"box,omitempty"`
 	At             time.Time          `json:"at"`
 	cannotSkip     bool
 }

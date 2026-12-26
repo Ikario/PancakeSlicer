@@ -10,6 +10,6 @@ export function trayCode(t: Tray, trays: readonly Tray[]): string {
   }
   if (t.kind === 'ams-ht') return `AMS HT ${t.ams - 127}`;
   const units = new Set(trays.filter((x) => !isExternalTray(x.id) && x.kind !== 'ams-ht').map((x) => x.ams)).size;
-  return units > 1 ? `AMS ${t.ams + 1} slot ${t.slot + 1}` : `Slot ${t.slot + 1}`;
+  return units > 1 ? `${t.kind === 'cfs' ? 'CFS' : 'AMS'} ${t.ams + 1} slot ${t.slot + 1}` : `Slot ${t.slot + 1}`;
 }
 export const trayFilament = (t: Tray) => (!isExternalTray(t.id) && t.name) || t.type || 'Empty';

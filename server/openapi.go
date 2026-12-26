@@ -57,8 +57,12 @@ func apiOperations() []apiOperation {
 		{"get", "/slices/{id}/bambu-mapping", "getBambuMapping", nil, object{}, ""},
 		{"get", "/slices/{id}/exploded/{name}", "getExplodedPart", nil, nil, "application/octet-stream"},
 		{"post", "/slices/{id}/send", "sendSlice", struct {
-			Printer string `json:"printer"`
-			Start   *bool  `json:"start,omitempty"`
+			Printer  string            `json:"printer"`
+			Start    *bool             `json:"start,omitempty"`
+			SlotMap  map[string]string `json:"slot_map,omitempty"`
+			Options  map[string]int    `json:"print_options,omitempty"`
+			Soak     *int              `json:"soak_once,omitempty"`
+			Override []string          `json:"override,omitempty"`
 		}{}, Transfer{}, ""},
 		{"get", "/slices/{id}/send", "sliceTransfer", nil, Transfer{}, ""},
 		{"get", "/slices/{id}/send/plan", "sendPlan", nil, object{}, ""},

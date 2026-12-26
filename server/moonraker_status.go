@@ -62,7 +62,7 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 	st := PrinterStatus{Online: true}
 	var q struct {
 		Result struct {
-			Status moonrakerStatus `json:"status"`
+			Status json.RawMessage `json:"status"`
 		} `json:"result"`
 	}
 	layout := moonrakerLayoutOf(ctx, h, base)
@@ -73,7 +73,7 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 	for i, name := range objects {
 		objects[i] = strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
 	}
-	code, err := h.call(ctx, "GET", base.JoinPath("/printer/objects/query").String()+"?"+strings.Join(objects, "&"), nil, &q)
+	code, err := h.call(ctx, "GET", base.JoinPath("/printer/objects/query").String()+"?"+strings.Join(append(objects, moonrakerBoxQuery), "&"), nil, &q)
 	if err != nil {
 		if code == http.StatusServiceUnavailable || code == http.StatusBadRequest {
 			st.State, st.Detail = "error", err.Error()
@@ -81,7 +81,10 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 		}
 		return st, err
 	}
-	s := q.Result.Status
+	var s moonrakerStatus
+	if err := json.Unmarshal(q.Result.Status, &s); err != nil {
+		return st, fmt.Errorf("The printer returned an unexpected response format.")
+	}
 	var metadata moonrakerMetadata
 	if s.PrintStats.Filename != "" && (s.PrintStats.State == "printing" || s.PrintStats.State == "paused") {
 		var response struct {
@@ -107,6 +110,13 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 		st.Bed = &Temp{Actual: *s.Bed.Temperature, Target: s.Bed.Target}
 	}
 	layout.apply(&st, s.Objects)
+	var box moonrakerBoxObjects
+	if err = decodeLoose(q.Result.Status, &box); err == nil {
+		st.Box, st.Trays, err = readBox(box)
+	}
+	if err != nil {
+		st.Messages = append(st.Messages, PrinterMessage{Code: "moonraker_box", Message: err.Error()})
+	}
 	return st, nil
 }
 

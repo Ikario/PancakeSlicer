@@ -21,6 +21,7 @@ type slotTray struct {
 }
 
 type slotReport struct {
+	Unit      string   `json:"unit,omitempty"`
 	Slot      string   `json:"slot"`
 	Label     string   `json:"label"`
 	Tray      slotTray `json:"tray"`
@@ -139,7 +140,7 @@ func slotLabel(t AMSTray, units int) string {
 	case t.Kind == "ams-ht":
 		return fmt.Sprintf("AMS HT %d", t.AMS-127)
 	case units > 1:
-		return fmt.Sprintf("AMS %d slot %d", t.AMS+1, t.Slot+1)
+		return fmt.Sprintf("%s %d slot %d", map[bool]string{true: "CFS", false: "AMS"}[t.Kind == "cfs"], t.AMS+1, t.Slot+1)
 	}
 	return fmt.Sprintf("Slot %d", t.Slot+1)
 }
@@ -180,7 +181,7 @@ func (s *Server) printerSlotsFor(key string, lib *resolve.Library) (*printerSlot
 		}
 		out = &printerSlots{Online: true, Slots: []slotReport{}}
 		for _, t := range st.Trays {
-			r := slotReport{Slot: slotID(t), Label: slotLabel(t, len(units)), Tray: slotTray{Type: t.Type, Colour: t.Color, Name: t.Name, FilamentID: t.FilamentID}, Remaining: t.Remaining}
+			r := slotReport{Unit: map[bool]string{true: "CFS"}[st.Box != nil], Slot: slotID(t), Label: slotLabel(t, len(units)), Tray: slotTray{Type: t.Type, Colour: t.Color, Name: t.Name, FilamentID: t.FilamentID}, Remaining: t.Remaining}
 			if t.Spool != "" {
 				spool := t.Spool
 				r.Spool = &spool

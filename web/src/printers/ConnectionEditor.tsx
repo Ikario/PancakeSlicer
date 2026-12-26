@@ -1,3 +1,4 @@
+import { applyFirmwareGcode, needsFirmwareGcode } from './k2-plus';
 import { useMemo, useState } from 'react';
 import { useMachine } from '../flow/fsm';
 import { connectionEditFor, type ConnectionEditContext, type ConnectionOp } from '../flow/connection-edit';
@@ -61,6 +62,14 @@ export function ConnectionEditor(props: EditorProps) {
     {error && <div role="alert" className="warning-text">{error}</div>}
   </div>;
   return <LiveConnectionEditor key={record.id} {...props} />;
+}
+
+export function FirmwareGcode({ printer }: { printer: string }) {
+  const needed = useStore((s) => needsFirmwareGcode(s, printer)), [state, setState] = useState<{ working?: boolean; error?: string; done?: boolean }>({});
+  if (!needed) return state.done ? <p className="send-note" role="status">G-code updated. Slice again before you print.</p> : null;
+  return <div className="firmware-gcode"><p className="warning-text">This K2 Plus runs community firmware, but this printer's start and filament change G-code don't match it. Update them and slice again before you print.</p>
+    <button type="button" className="btn" disabled={state.working} onClick={() => { setState({ working: true }); applyFirmwareGcode(printer).then(() => setState({ done: true }), (e: unknown) => setState({ error: errorText(e) })); }}>Use this firmware's G-code</button>
+    {state.error && <p role="alert" className="warning-text">{state.error}</p>}</div>;
 }
 
 function LiveConnectionEditor({ printer, name, onSaved }: EditorProps) {
@@ -172,6 +181,7 @@ function LiveConnectionEditor({ printer, name, onSaved }: EditorProps) {
       {test && (test.ok ? <div role="status" className="send-ok">{sentence(test.message)}</div>
         : <div role="alert" className="warning-text">{STAGE[test.stage] ? `${STAGE[test.stage]}: ` : ''}{test.message}</div>)}
       {error && <div role="alert" className="warning-text">{error}</div>}
+      {saved && <FirmwareGcode printer={printer} />}
       <div className="connection-buttons">
         <button type="button" className="btn" disabled={!ready || working} onClick={() => run('test', async () => {
           const result = await testConnection(printer, edit());

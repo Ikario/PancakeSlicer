@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -53,13 +54,30 @@ func (moonrakerDriver) send(ctx context.Context, u *upload) (string, error) {
 	if err := h.preflight(ctx, base.JoinPath("/server/info").String()); err != nil {
 		return "", err
 	}
+	autostart := u.start
+	if u.start {
+		box, _, err := fetchBox(ctx, h, base)
+		if err != nil {
+			return "", err
+		}
+		if box != nil && box.Mapping && (u.box == nil || u.box.Trays == nil) {
+			return "", &connError{"unstarted", "This printer needs a slot for every filament before it can start. Open Send to printer and pick the slots."}
+		}
+		if u.box != nil && u.box.Trays != nil && (box == nil || !box.Mapping) {
+			return "", &connError{"unstarted", "The printer no longer accepts slot choices, so nothing was sent. Check its firmware, then send again."}
+		}
+		autostart = u.box.empty()
+	}
 	resp, err := h.upload(u, func(body io.Reader) (*http.Request, error) {
-		return multipartUpload(ctx, base.JoinPath("server/files/upload").String(), "file", u.filename, u.size, body, [][2]string{{"root", "gcodes"}, {"print", fmt.Sprint(u.start)}})
+		return multipartUpload(ctx, base.JoinPath("server/files/upload").String(), "file", u.filename, u.size, body, [][2]string{{"root", "gcodes"}, {"print", fmt.Sprint(autostart)}})
 	})
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if u.start && !autostart {
+		return startUploaded(ctx, h, base, u, resp.Body)
+	}
 	if u.start {
 		var reply struct {
 			Started bool `json:"print_started"`
@@ -75,6 +93,34 @@ func (moonrakerDriver) send(ctx context.Context, u *upload) (string, error) {
 		}
 	}
 	return u.done(), nil
+}
+
+func startUploaded(ctx context.Context, h *hostSession, base *url.URL, u *upload, saved io.Reader) (string, error) {
+	var reply struct {
+		Item struct {
+			Path string `json:"path"`
+			Root string `json:"root"`
+		} `json:"item"`
+	}
+	if err := json.NewDecoder(io.LimitReader(saved, 64<<10)).Decode(&reply); err != nil || reply.Item.Path == "" || reply.Item.Root != "gcodes" {
+		return "", &connError{"unstarted", "The upload finished, but the printer didn't confirm where it saved the file, so the print wasn't started."}
+	}
+	u.starting()
+	switch err := startBox(ctx, h, base, u, reply.Item.Path); {
+	case errors.Is(err, errStartUnknown):
+		u.outcome = "unconfirmed"
+		return u.placed() + ", but the connection dropped while starting. It isn't known whether the print started. Check " + u.printer.Name + " before sending again.", nil
+	case err != nil:
+		return "", err
+	}
+	message := u.done()
+	if u.box.ColdChamber > 0 {
+		message += fmt.Sprintf(" It won't wait for the chamber to reach %d °C. Set Minimal chamber temperature in the filament settings to make it wait.", u.box.ColdChamber)
+	}
+	if u.box.Curved {
+		message += " It has curved layers, so automatic spool run-out swapping must be off on the printer: its lift may not clear them."
+	}
+	return message, nil
 }
 
 func (moonrakerDriver) status(ctx context.Context, mon *monitor, secret string) error {

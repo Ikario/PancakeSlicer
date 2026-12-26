@@ -84,6 +84,7 @@ type Catalog struct {
 	order    map[string][]string
 	variants map[string]variantRef
 	resolved sync.Map
+	OwnHead  func(id string) bool
 }
 type variantRef struct {
 	printer *CatalogPrinter

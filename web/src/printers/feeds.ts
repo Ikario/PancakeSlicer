@@ -4,7 +4,7 @@ import { randomId } from '../random-id';
 
 interface SlotSide { slots: readonly { tray?: string }[]; units?: FeedUnit[]; swap?: SwapMode }
 
-export interface Feed { unit: string; slots: number; maxUnits: number; external: 'exclusive' | 'perNozzle'; nozzles?: string[] }
+export interface Feed { unit: string; slots: number; maxUnits: number; external: 'exclusive' | 'beside' | 'perNozzle'; nozzles?: string[] }
 export interface FeedUnit { nozzle: number }
 export interface SlotPosition { tray: string; label: string; group?: string }
 
@@ -13,7 +13,7 @@ export const feedOf = (model: string | undefined): Feed | undefined => model ? (
 export function unitsOf(feed: Feed, setup: Pick<SlotSide, 'units' | 'slots'>): FeedUnit[] {
   if (setup.units) return setup.units;
   const externals = feed.external === 'perNozzle' ? feed.nozzles?.length ?? 1 : 1;
-  const extra = feed.external === 'perNozzle' ? setup.slots.length - externals : setup.slots.length > 1 ? setup.slots.length : 0;
+  const extra = feed.external === 'perNozzle' ? setup.slots.length - externals : feed.external === 'beside' ? setup.slots.length - 1 : setup.slots.length > 1 ? setup.slots.length : 0;
   return Array.from({ length: Math.min(feed.maxUnits, Math.ceil(Math.max(0, extra) / feed.slots)) }, () => ({ nozzle: 0 }));
 }
 
@@ -23,7 +23,10 @@ export const nozzleFor = (feed: Feed, units: FeedUnit[]) => feed.external === 'p
 export function slotPositions(feed: Feed, units: FeedUnit[]): SlotPosition[] {
   let n = 0;
   const amsSlots = (unit: number) => Array.from({ length: feed.slots }, (_, s): SlotPosition => ({ tray: `ams${unit}.${s}`, label: `Slot ${++n}` }));
-  if (feed.external === 'exclusive') return units.length ? units.flatMap((_, u) => amsSlots(u)) : [{ tray: 'ext', label: 'External' }];
+  if (feed.external !== 'perNozzle') {
+    const slots = units.flatMap((_, u) => amsSlots(u));
+    return slots.length && feed.external === 'exclusive' ? slots : [...slots, { tray: 'ext', label: 'External' }];
+  }
   const names = feed.nozzles ?? [''], fed = (nozzle: number) => units.some((unit) => unit.nozzle === nozzle);
   const order = names.map((_, nozzle) => nozzle).sort((a, b) => Number(fed(b)) - Number(fed(a)) || a - b);
   return order.flatMap((nozzle) => [

@@ -62,7 +62,7 @@ function SlotBar({ printer, tray, where, slot, report, chosen, choices, busy, id
   const mine = choices.find((c) => c.key === chosen), type = useFilamentType(printer, chosen, tray.extruder ?? 0);
   const note = mine ? materialNote(tray.type, mine.name, type) : null, bad = !!mine && mismatch(tray.type, type ?? '');
   const found = useStore((s) => trayLibraryFilament(s, printer, report) ?? ''), match = choices.some((c) => c.key === found) && found !== chosen ? found : '';
-  const colour = hexOf(tray.color), remaining = remainingOf(tray);
+  const colour = hexOf(tray.color), remaining = remainingOf(tray), cfs = !!report?.unit || tray.kind === 'cfs';
   const [editing, setEditing] = useState(false);
   const [draftType, setDraftType] = useState(() => tray.type || 'PLA');
   const [draftColour, setDraftColour] = useState(() => colour ?? FILAMENT_PALETTE[0].hex);
@@ -90,8 +90,8 @@ function SlotBar({ printer, tray, where, slot, report, chosen, choices, busy, id
         : <>{tray.type && colour && <span className="device-bar-chip" style={{ backgroundColor: colour }} aria-hidden="true"/>}
           <span>{tray.type ? [trayFilament(tray), colour && colourName(colour), remaining != null && `${remaining}%`].filter(Boolean).join(', ') : 'Empty'}{tray.active && <>, <span className="status-text" data-tone="printing">in use</span></>}</span></>}</span>
       <span className="device-bar-actions">
-        <button type="button" className="btn" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit'}</button>
-        {tray.active && <button type="button" className="btn" disabled={busy || !idle} onClick={unload}>Unload</button>}
+        {!cfs && <button type="button" className="btn" disabled={busy} onClick={toggleEdit}>{editing ? 'Cancel' : 'Edit'}</button>}
+        {tray.active && !cfs && <button type="button" className="btn" disabled={busy || !idle} onClick={unload}>Unload</button>}
       </span>
     </div>
     {editing && <div className="device-bar-edit" role="group" aria-label={`Edit ${where}`}>
@@ -134,7 +134,7 @@ export function AmsCard({ printer, model, trays, busy, idle, act }: { printer: s
   const choose = (t: Tray) => (filament: string) => { setChoosing(true); void act(() => pickSlotFilament(printer, slotOf(t), filament, reportedUnits(trays, stored?.nozzles.length ?? 1, feedOf(model)?.maxUnits ?? Infinity), !!reportOf(t)?.spool)).finally(() => setChoosing(false)); };
   const saveTray = (t: Tray) => (type: string, colour: string) => act(async () => { await setTrayFilament(printer, { slot: slotOf(t), type, colour }); });
   const unload = () => { void act(async () => { await unloadFilament(printer); }); };
-  return <section className="device-card device-ams"><div className="device-slots-head"><h2>AMS & filament</h2><NozzleBar printer={printer}/></div>
+  return <section className="device-card device-ams"><div className="device-slots-head"><h2>{feedOf(model)?.unit === 'CFS' ? 'CFS' : 'AMS'} & filament</h2><NozzleBar printer={printer}/></div>
     <Strip sizes={groups.map((g) => g.trays.length)}>{groups.map((g) => <div key={g.key} className="device-strip-group" role="group" aria-label={g.label} data-n={g.trays.length} style={{ '--n': Math.min(4, g.trays.length) } as CSSProperties}>
       <span className="device-strip-label">{g.label}</span>
       {g.trays.map((tray) => <Tile key={tray.id} printer={printer} tray={tray} where={g.where(tray)} slot={slotAt(tray)} colour={colourOf(tray)} chosen={chosenOf(tray)} name={choices.find((c) => c.key === chosenOf(tray))?.name}
@@ -148,7 +148,7 @@ export function AmsSkeleton({ printer }: { printer: string }) {
   for (const slot of setup?.slots ?? []) { const key = slot.tray?.startsWith('ams') ? slot.tray.split('.')[0] : slot.tray; if (key) counts.set(key, (counts.get(key) ?? 0) + 1); }
   const sizes = counts.size ? [...counts.values()] : [4];
   return <section className="device-card device-ams"><div className="device-slots-head"><h2>AMS & filament</h2><NozzleBar printer={printer}/></div>
-    <div role="status" aria-busy="true" aria-label="Checking the AMS…"><Strip sizes={sizes}>{sizes.map((n, g) => <div key={g} className="device-strip-group" data-n={n} style={{ '--n': Math.min(4, n) } as CSSProperties}>
+    <div role="status" aria-busy="true" aria-label="Checking the slots…"><Strip sizes={sizes}>{sizes.map((n, g) => <div key={g} className="device-strip-group" data-n={n} style={{ '--n': Math.min(4, n) } as CSSProperties}>
       <span className="device-strip-label"><Skeleton width={48} height={10} style={{ margin: '3px 0' }}/></span>
       {Array.from({ length: n }, (_, i) => <span key={i} className="device-tile"><Skeleton width={40} height={10} style={{ margin: '3px 0 7px' }}/><Skeleton width="80%" height={10}/></span>)}</div>)}</Strip>
       <div className="device-bar">

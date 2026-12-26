@@ -121,7 +121,7 @@ func singleNozzleTrays(name string, p map[string]json.RawMessage, slots []map[st
 	if derived {
 		units = nil
 		extra := len(slots) - 1
-		if feed.External != "perNozzle" {
+		if feed.External == "exclusive" {
 			extra = map[bool]int{true: len(slots), false: 0}[len(slots) > 1]
 		}
 		for range min(feed.MaxUnits, (max(0, extra)+feed.Slots-1)/feed.Slots) {
@@ -140,6 +140,9 @@ func singleNozzleTrays(name string, p map[string]json.RawMessage, slots []map[st
 			for s := 0; s < feed.Slots; s++ {
 				positions = append(positions, fmt.Sprintf("ams%d.%d", u, s))
 			}
+		}
+		if feed.External == "beside" {
+			positions = append(positions, "ext")
 		}
 	}
 	held := map[string]bool{}

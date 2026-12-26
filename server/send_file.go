@@ -56,6 +56,16 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := r.URL.Query().Get("start") == "1" || r.URL.Query().Get("start") == "true"
+	request := map[string]any{"start": start, "filename": name}
+	for _, key := range []string{"slot_map", "print_options", "soak_once", "override"} {
+		if text := r.URL.Query().Get(key); text != "" {
+			if !json.Valid([]byte(text)) {
+				fail(w, 400, "invalid_json")
+				return
+			}
+			request[key] = json.RawMessage(text)
+		}
+	}
 	j, err := s.jobs.NewJob(s.clientIP(r))
 	if err != nil {
 		admissionFailure(w, err)
@@ -99,7 +109,8 @@ func (s *Server) sendFile(w http.ResponseWriter, r *http.Request) {
 	delete(s.jobs.uploads, j.ID)
 	s.jobs.jobs[j.ID] = j
 	s.jobs.mu.Unlock()
-	body, _ := json.Marshal(map[string]any{"printer": p.Printer, "start": start, "filename": name})
+	request["printer"] = p.Printer
+	body, _ := json.Marshal(request)
 	forward, err := http.NewRequestWithContext(r.Context(), "POST", "/api/jobs/"+j.ID+"/send", bytes.NewReader(body))
 	if err != nil {
 		drop()

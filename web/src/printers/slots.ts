@@ -10,7 +10,7 @@ import { valueAt } from '../multinozzle/config';
 import type { Tray } from './connections';
 
 export interface SlotReport {
-  slot: string; label: string;
+  slot: string; label: string; unit?: string;
   tray: { type: string; colour: string; name: string; filament_id: string };
   remaining: number | null; spool: string | null;
   earlier?: string; match?: string;
@@ -19,18 +19,30 @@ export interface PrinterSlots { online: boolean; updated: string; slots: SlotRep
 
 export const slotOf = (t: Tray) => isExternalTray(t.id) ? t.extruder === undefined ? 'ext' : t.extruder === 0 ? 'ext.L' : 'ext.R' : `ams${t.ams}.${t.slot}`;
 
-const reportedProduct = (name: string) => name ? (/^bambu\b/i.test(name) ? name : `Bambu ${name}`) : '';
+const reportedProduct = (name: string, unit?: string) => unit ? name : name ? (/^bambu\b/i.test(name) ? name : `Bambu ${name}`) : '';
 
-export function reportText(r: Pick<SlotReport, 'tray' | 'remaining'> | undefined): string {
+export function reportText(r: Pick<SlotReport, 'tray' | 'remaining' | 'unit'> | undefined): string {
   if (!r || !r.tray.type) return 'Printer: empty';
-  const name = reportedProduct(r.tray.name) || `unknown filament (${r.tray.type})`;
+  const name = reportedProduct(r.tray.name, r.unit) || `unknown filament (${r.tray.type})`;
   const colour = /^#[0-9a-f]{6}/i.test(r.tray.colour) ? colourName(r.tray.colour.slice(0, 7)) : '';
   return `Printer: ${[name, colour, r.remaining != null && r.remaining >= 0 ? `${Math.min(100, r.remaining)}%` : ''].filter(Boolean).join(', ')}`;
+}
+
+const words = (text: string) => text.toLowerCase().split(/[^a-z0-9+]+/).filter(Boolean);
+export function namedFilament<T extends { name: string; product: string }>(name: string, filaments: readonly T[]): T | undefined {
+  const wanted = words(name);
+  if (!wanted.length) return undefined;
+  const same = (text: string) => words(text).join(' ') === wanted.join(' ');
+  const exact = filaments.find((f) => same(f.name)) ?? filaments.find((f) => same(f.product));
+  if (exact) return exact;
+  const close = filaments.flatMap((f) => { const has = new Set(words(`${f.name} ${f.product}`)); return wanted.every((w) => has.has(w)) ? [{ f, extra: has.size - new Set(wanted).size }] : []; }).sort((a, b) => a.extra - b.extra);
+  return close.length && close[0].extra !== close[1]?.extra ? close[0].f : undefined;
 }
 
 export function trayLibraryFilament(s: State, printer: string, r: SlotReport | undefined): string | undefined {
   if (!r?.tray.type) return undefined;
   if (r.earlier ?? r.match) return r.earlier ?? r.match;
+  if (r.unit) return namedFilament(r.tray.name, s.records.filaments.filter((f) => !f.archived))?.id;
   const product = reportedProduct(r.tray.name);
   return product ? s.records.filaments.find((f) => !f.archived && f.product === product && shownForPrinter(s, 'filament', f.id, printer))?.id : undefined;
 }
