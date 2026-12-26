@@ -246,16 +246,27 @@ func (s *Server) boxPlan(j *Job, p *PrinterConfig, trays []AMSTray) (sendPlan, *
 	if err != nil {
 		return sendPlan{}, nil, err
 	}
-	// Only some curved methods write their contact count in the file, so every curved file is checked again.
-	if file.Curved && !file.Contact && s.isK2Plus(p) {
-		v := j.morphClearance(s.cfg)
-		file.Contact = !v.Checked || v.Hits > 0
-	}
 	lib, err := s.libraryDocument()
 	if err != nil {
 		return sendPlan{}, nil, err
 	}
+	if lib == nil {
+		return boxPlanOf(nil, j.Request.Library, file.Filaments, trays), file, nil
+	}
+	if printer := lib.Printers[p.Printer]; file.Curved && printer != nil && printer.Model == resolve.K2Plus {
+		file.OtherHead = !currentHead(s.catalog, printer, file.Head)
+		// Only some curved methods write their contact count in the file, so every curved file is checked again.
+		if !file.OtherHead && !file.Contact {
+			v := j.morphClearance(s.cfg)
+			file.Contact = !v.Checked || v.Hits > 0
+		}
+	}
 	return boxPlanOf(lib, j.Request.Library, file.Filaments, trays), file, nil
+}
+
+// currentHead reports whether a file was sliced for the measured head that the printer uses now.
+func currentHead(catalog *resolve.Catalog, printer *resolve.Printer, head string) bool {
+	return resolve.FirstConfigText(printer.Machine["nonplanar_head"]) == head && !catalog.UnmeasuredHead(printer.Model, head)
 }
 
 func (s *Server) getBoxPlan(w http.ResponseWriter, r *http.Request, j *Job, p *PrinterConfig) {
@@ -300,6 +311,8 @@ func boxFileRefusal(name string, k2Plus bool, box *BoxStatus, file *gcodeFile) *
 	switch {
 	case k2Plus && file != nil && file.DeepTouch:
 		return refuse("box_curved_contact")
+	case k2Plus && file != nil && file.OtherHead:
+		return refuse("box_curved_head")
 	case k2Plus && file != nil && file.Contact:
 		return refuse("box_curved_hits")
 	case box == nil || !box.Mapping:

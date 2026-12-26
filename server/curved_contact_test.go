@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
 )
 
 func TestCurvedContactProblem(t *testing.T) {
@@ -145,5 +148,24 @@ func TestStartWithoutSlots(t *testing.T) {
 		if f := boxFileRefusal("Klipper", false, box, nil); f != nil {
 			t.Errorf("other printer without slots: refused with %q", f.Code)
 		}
+	}
+}
+
+func TestCurvedFileForAnotherHead(t *testing.T) {
+	catalog := &resolve.Catalog{OwnHead: func(id string) bool { return id == "new" || id == "old" }}
+	for _, c := range []struct {
+		selected, file string
+		current        bool
+	}{{"new", "new", true}, {"new", "old", false}, {"stock", "stock", false}, {"new", "", false}, {"", "", false}, {"", "old", false}} {
+		printer := &resolve.Printer{Model: resolve.K2Plus, Machine: map[string]json.RawMessage{}}
+		if c.selected != "" {
+			printer.Machine["nonplanar_head"], _ = json.Marshal(c.selected)
+		}
+		if got := currentHead(catalog, printer, c.file); got != c.current {
+			t.Errorf("printer uses %q, file made for %q: current = %v", c.selected, c.file, got)
+		}
+	}
+	if f := boxFileRefusal("K2", true, &BoxStatus{Mapping: true}, &gcodeFile{Curved: true, OtherHead: true, Contact: true}); f == nil || f.Code != "box_curved_head" {
+		t.Errorf("curved file for another head: %v, want box_curved_head", f)
 	}
 }

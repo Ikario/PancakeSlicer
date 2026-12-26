@@ -237,9 +237,11 @@ type gcodeFile struct {
 	Lifts     bool
 	DeepTouch bool
 	Contact   bool
+	Head      string
+	OtherHead bool
 }
 
-var gcodeFooterField = regexp.MustCompile(`^;[ \t]*(filament used \[mm\]|filament_colour|filament_type|nonplanar_clearance_mode|nonplanar_wave|nonplanar_hits|nonplanar_grazes|nonplanar_collision_tolerance|spiral_mode|vase_rim_waves|vase_rim_height|change_filament_gcode)[ \t]*=[ \t]*([^\r\n]*)`)
+var gcodeFooterField = regexp.MustCompile(`^;[ \t]*(filament used \[mm\]|filament_colour|filament_type|nonplanar_clearance_mode|nonplanar_wave|nonplanar_hits|nonplanar_grazes|nonplanar_collision_tolerance|spiral_mode|vase_rim_waves|vase_rim_height|nonplanar_head|change_filament_gcode)[ \t]*=[ \t]*([^\r\n]*)`)
 var changeLift = regexp.MustCompile(`z_after_toolchange\s*\+`)
 var gcodeTool = regexp.MustCompile(`^T(\d{1,3})(?:[ \t;].*)?$`)
 var gcodeStartValue = regexp.MustCompile(`\b(MIN_CHAMBER_TEMP|CHAMBER_TEMP)=(-?[\d.]+)`)
@@ -289,6 +291,7 @@ func readGcodeFile(path string) (*gcodeFile, error) {
 	out.Curved = checked || waved || rim || set("nonplanar_clearance_mode")
 	out.Contact = (checked || waved) && !clearOfContact(fields)
 	out.DeepTouch = out.Curved && aboveContactTolerance(fields["nonplanar_collision_tolerance"])
+	out.Head = strings.Trim(strings.TrimSpace(fields["nonplanar_head"]), `"`)
 	out.Lifts = changeLift.MatchString(fields["change_filament_gcode"])
 	list := func(key string, i int) string {
 		values := strings.Split(fields[key], ";")
