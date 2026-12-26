@@ -1,7 +1,7 @@
 {
   "name": "pancakeslicer-desktop",
   "productName": "PancakeSlicer",
-  "version": "0.4.2",
+  "version": "0.6.0-k2plus",
   "private": true,
   "description": "PancakeSlicer desktop with a local slicing service and native engine",
   "author": "Zimeng Xiong",
